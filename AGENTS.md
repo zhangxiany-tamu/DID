@@ -172,6 +172,9 @@ three coordinated parts:
 
 ### Next Work
 
+- Work through the [adoption review](docs/maintenance/adoption-review-2026-12-09.md):
+  install path, a replay export, the `mpdta` example's estimands and clustering, and
+  distribution.
 - Re-run the real-data audits with the datasets, then refresh
   `skill/references/package-versions.md`.
 - Keep `skill/METHOD_MATRIX.md`, `skill/SKILL.md`, and MCP tool registration in sync
