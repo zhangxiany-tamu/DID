@@ -830,6 +830,7 @@ est_staggered <- function(df, schema, params, handle_id) {
         NULL
       })
   }
+  es_res <- zero_staggered_reference(es_res)
 
   if (is.null(es_res)) {
     event_study <- list()
@@ -879,9 +880,36 @@ est_staggered <- function(df, schema, params, handle_id) {
   )
 }
 
-# staggered normalizes its event study to e = -1 (estimate and SE exactly 0):
-# that row is the reference period. An NA row is an event time staggered could
-# not estimate, not the reference.
+# staggered normalizes its event study to e = -1: that row compares period
+# g - 1 with itself, so its estimate and variance are zero by construction, and
+# it is the reference period. Rounding can leave a residue that depends on the
+# platform (R 4.5 on macOS gives exact zeros; R 4.6 on Linux does not), so an
+# e = -1 row that is negligible next to the other rows is set to exactly zero.
+# The reference flag, the extractor's drop of rows without a positive SE and
+# replays then agree on every platform. An NA row is an event time staggered
+# could not estimate, not the reference.
+STAGGERED_REFERENCE_RTOL <- 1e-8
+
+zero_staggered_reference <- function(es) {
+  if (is.null(es) || nrow(es) == 0L) return(es)
+  estimate <- as.numeric(es$estimate)
+  se <- as.numeric(es$se)
+  at_ref <- as.integer(es$eventTime) %in% -1L & !is.na(estimate)
+  others <- c(abs(estimate[!at_ref]), se[!at_ref])
+  scale <- if (any(is.finite(others))) max(others[is.finite(others)]) else 0
+  if (!any(at_ref) || scale <= 0) return(es)
+  # The SE is the square root of a variance that is zero up to rounding, so it
+  # is compared on the variance scale.
+  negligible <- at_ref & abs(estimate) <= STAGGERED_REFERENCE_RTOL * scale &
+    (!is.finite(se) | se^2 <= STAGGERED_REFERENCE_RTOL * scale^2)
+  if (!any(negligible)) return(es)
+  zeroed <- es
+  for (column in intersect(c("estimate", "se", "se_neyman"), names(es))) {
+    zeroed[[column]][negligible] <- 0
+  }
+  zeroed
+}
+
 staggered_reference_flag <- function(et, estimate, se) {
   any(as.integer(et) %in% -1L & as.numeric(estimate) %in% 0 & as.numeric(se) %in% 0)
 }

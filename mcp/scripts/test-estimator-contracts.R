@@ -577,9 +577,31 @@ assert(identical(stag_st$std$metadata$clusters$applied, FALSE) &&
        any(grepl("staggered cannot cluster", unlist(stag_st$std$metadata$reliability_notes))),
        "staggered clustering note")
 ref_rows <- Filter(function(r) isTRUE(r$is_reference), stag_st$std$event_study)
+e_minus_1 <- Filter(function(r) r$event_time == -1L, stag_st$std$event_study)
 assert(length(ref_rows) == 1L && ref_rows[[1]]$event_time == -1L &&
        !any(vapply(stag_st$std$metadata$event_composition, function(r) r$event_time == -1, logical(1))),
-       "staggered's normalized e = -1 row is the reference period")
+       sprintf("staggered's normalized e = -1 row is the reference period (e = -1 row: %s)",
+               paste(deparse(e_minus_1), collapse = " ")))
+# Rounding can leave a residue in that row: R 4.6 on Linux does, R 4.5 on macOS
+# gives exact zeros. A negligible residue is set to exactly zero, so the flag,
+# and the extractor's drop of rows without a positive SE, hold on every platform.
+es_noise <- data.frame(estimate = c(0.03, 1e-17, -0.05, -0.1), se = c(0.02, 3e-10, 0.015, 0.02),
+                       se_neyman = c(0.02, 3e-10, 0.015, 0.02), eventTime = -2:1)
+z <- zero_staggered_reference(es_noise)
+assert(identical(c(z$estimate[2], z$se[2], z$se_neyman[2]), c(0, 0, 0)) &&
+       identical(z[-2, ], es_noise[-2, ]) && staggered_reference_flag(z$eventTime, z$estimate, z$se),
+       "a rounding residue in staggered's e = -1 row is set to exactly zero")
+clamped <- transform(es_noise, se = replace(se, 2, 0), se_neyman = replace(se_neyman, 2, 0))
+assert(identical(zero_staggered_reference(clamped)$estimate[2], 0),
+       "an estimate residue next to a clamped SE is set to zero")
+real <- transform(es_noise, estimate = replace(estimate, 2, 0.01))
+missing <- transform(es_noise, estimate = replace(estimate, 2, NA_real_))
+only_ref <- es_noise[2, ]
+assert(identical(zero_staggered_reference(real), real) &&
+       identical(zero_staggered_reference(missing), missing) &&
+       identical(zero_staggered_reference(only_ref), only_ref) && is.null(zero_staggered_reference(NULL)),
+       "a real, missing or unscaled e = -1 row is left alone")
+cat("PASS: staggered's e = -1 reference row, rounding residue included\n")
 es_st <- dispatch_extract_event_study("x", list(estimate_id = "sa_st", handle_id = "es_st"))
 assert(identical(es_st$result$clusters$var, "state") &&
        length(get_object("es_st")$event_composition) == length(comp),

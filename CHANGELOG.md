@@ -108,7 +108,9 @@ Two breaking changes, both under Changed. Upgrade steps:
   `control_group = "nevertreated"` and no never-treated units reports
   `last_treated_cohort`, which is what `did` uses, and its note names that cohort as the
   comparison group instead of calling it a dropped single-unit cohort. The event study from `staggered` flags its
-  normalized e = −1 row as the reference period.
+  normalized e = −1 row as the reference period. Rounding can leave a tiny residue in that row (R 4.6 on Linux does;
+  R 4.5 on macOS gives exact zeros), so a negligible residue is set to exactly zero first, and the reference period is
+  flagged and left out of the pre-trend tests on every platform.
 
 ### Known limitations
 
