@@ -12,7 +12,7 @@ Rscript analysis.R
 
 Do not use `--vanilla`, so your user library or renv project applies; or set `R_LIBS`.
 The script sources the bundled R code, checks the input checksums, warns when an installed
-package version differs from `environment.json`, runs the 12 steps below, writes
+package version differs from `environment.json`, runs the 13 steps below, writes
 each result to `results/`, and compares it with `expected/`: numbers at a relative
 tolerance of 1e-8, text exactly once local paths in it are reduced to their last part and
 date-times (when a step ran) are masked. Fields holding file paths, timings or package
@@ -36,12 +36,13 @@ Copies are in `data/`.
 4. `did_plot_rollout` (plot_rollout)
 5. `did_diagnose_twfe` (diagnose_twfe)
 6. `did_compare_estimators` (compare_estimators)
-7. `did_extract_event_study` (extract_event_study)
-8. `did_power_analysis` (power_analysis)
-9. `did_honest_sensitivity` (honest_sensitivity)
-10. `did_plot` (plot)
+7. `did_robustness` (robustness)
+8. `did_extract_event_study` (extract_event_study)
+9. `did_power_analysis` (power_analysis)
+10. `did_honest_sensitivity` (honest_sensitivity)
 11. `did_plot` (plot)
-12. `did_report` (report)
+12. `did_plot` (plot)
+13. `did_report` (report)
 
 ## Files
 
@@ -50,6 +51,7 @@ Copies are in `data/`.
 | `analysis.R` | One block per step; each calls the did-mcp R handler with the recorded parameters |
 | `R/` | The did-mcp R sources (`bridge.R`, handlers, `replay_runner.R`) |
 | `calls.json` | The recorded steps: tool, method, parameters, handles created |
+| `specifications.md` | Every specification the session estimated, with its overall ATT |
 | `inputs.json` | Input file names, sizes and SHA-256 checksums |
 | `environment.json` | R version, platform, did-mcp version and package versions |
 | `expected/` | The original result of each step, for the comparison |

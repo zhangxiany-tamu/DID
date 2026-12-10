@@ -9,6 +9,7 @@ MCP server that exposes the `did-analysis` skill's 5-step workflow as agent-call
 - [Tool contract changes in 2.2.0](#tool-contract-changes-in-220)
 - [Tool contract changes in 2.1.0](#tool-contract-changes-in-210)
 - [Replay export](#replay-export)
+- [Robustness grid](#robustness-grid)
 - [Build](#build)
 - [Configuration](#configuration)
 - [R packages](#r-packages)
@@ -43,7 +44,9 @@ See `../AGENTS.md` for monorepo conventions; the skill's workflow contracts live
 
 **Phase 6 (shipped)** — polish: `did_plot` (event-study or HonestDiD sensitivity plot), `did_drdid` (standalone doubly-robust DiD for two-period slices), `did_report` (markdown narrative across every step in a session), Parquet loader in `did_load_panel`, minimal vitest coverage of the TS tool wiring.
 
-**Phase 7 (shipped)** — `did_export_replay`: an agent-free replay folder (see [Replay export](#replay-export)). With it the server has 17 tools.
+**Phase 7 (shipped)** — `did_export_replay`: an agent-free replay folder (see [Replay export](#replay-export)).
+
+**Phase 8 (shipped)** — `did_robustness`: a grid that reruns the main specification with one choice changed per row (see [Robustness grid](#robustness-grid)); replay exports gain `specifications.md`. With it the server has 18 tools.
 
 ## Tool contract changes in 2.2.0
 
@@ -96,6 +99,12 @@ comparing old and new numbers directly.
 - **Sun–Abraham comparison group:** reported as `nevertreated` when never-treated units exist
   (was `never_or_last_cohort`). Without them it stays `last_treated_cohort`. `staggered`'s
   normalized e = −1 row is flagged as the reference.
+- **Callaway–Sant'Anna without never-treated units:** `did` then keeps the last-treated cohort
+  as the comparison group and drops the periods from its treatment on, under either
+  `control_group`. With `control_group: "nevertreated"`, `metadata.control_group` is now
+  `last_treated_cohort` (was `nevertreated`), and under either choice
+  `metadata.control_cutoff_period` gives the first period dropped and a reliability note names
+  the cohort (it was described as a dropped single-unit cohort). The estimates do not change.
 - **`did_power_analysis`:** optional `target` (as in `did_honest_sensitivity`); the result carries
   `target` (`target`, `target_label`, `l_vec`, `estimate`) and `notes`, which say when the target
   leaves out post event times an event window (`max_e`) cut or falls back to equal weights. Each
@@ -103,9 +112,12 @@ comparing old and new numbers directly.
   (outcome units per period), `implied_bias` (slope × Σ l_e (e − reference)) and `bias_ratio`
   (`|implied_bias| / |target estimate|`). New `seed` (default 20260101) fixes the randomized
   integrals in `pretrends`; the value used is returned as `seed_used`.
-- **`did_export_replay` (new, 17th tool):** writes an agent-free replay folder; see
+- **`did_export_replay` (new):** writes an agent-free replay folder; see
   [Replay export](#replay-export). Call it at the end with a durable absolute `dir`; data are
-  copied only with `include_data`.
+  copied only with `include_data`. The folder includes `specifications.md`, a table of every
+  specification the session estimated.
+- **`did_robustness` (new):** reruns a base specification with one choice changed per row; see
+  [Robustness grid](#robustness-grid). Read-only: it creates no handles.
 - **`did_drdid`:** new `seed`. With `boot: true` the bootstrap runs under it (default 20260101)
   and `metadata.seed_used` reports it, so reruns and replays agree.
 - **`did_ping`:** returns `setup` (`ready`, `missing_required`, `missing_optional`,
@@ -187,6 +199,7 @@ the number of steps and the files written.
 | `analysis.R` | One commented block per step; each passes the step's params, as a JSON literal, to the same `dispatch()` the server uses |
 | `R/` | Copies of the R sources the bridge loads, plus `replay_runner.R` |
 | `calls.json` | The steps: tool, RPC method, params, handles created |
+| `specifications.md` | Every specification the session estimated (`did_estimate`, `did_compare_estimators`, `did_drdid`, `did_robustness` rows), with the overall ATT, SE, CI and units |
 | `inputs.json` | Input file names, sizes and SHA-256 |
 | `environment.json` | R version, platform, did-mcp version, package versions |
 | `expected/` | The original result of each step |
@@ -214,6 +227,71 @@ none, the seed R used (`seed_used`, default `20260101`) is written into `analysi
 `calls.json` (`seed_made_explicit`). `did_power_analysis` now takes an optional `seed` too:
 pretrends computes power with `mvtnorm::pmvnorm`, a randomized integral, so unseeded runs
 differed in the fourth digit. It runs under the seed and returns `seed_used`.
+
+## Robustness grid
+
+`did_robustness` reruns a base specification, changing one choice per row, and returns the
+rows with a summary. It creates no handles.
+
+```text
+did_robustness { "panel_id": "panel_1", "estimator": "cs", "outcome_var": "lemp",
+                 "xformla_vars": ["lpop"], "cluster_var": "state",
+                 "vary": ["estimator", "control_group", "covariates", "cluster", "drop_cohort"] }
+```
+
+The base specification takes `did_estimate`'s arguments (`estimator` default `cs`,
+`outcome_var`, `xformla_vars`, `cluster_var`, `control_group`, `est_method`, `anticipation`,
+`weights_var`, `bstrap`, `cband`, `base_period`, `min_e`, `max_e`, `seed`), and its row equals
+`did_estimate` with them. If the base fails, the call fails. `vary` names the dimensions;
+the default is every dimension except `drop_cohort`.
+
+| Dimension | Rows |
+|---|---|
+| `estimator` | Each other estimator, with the same outcome, covariates, clustering and weights. `staggered` is skipped with covariates or weights, and cannot cluster: with a base clustered above the unit its row has a unit-level standard error (`clustering_applied: false`). |
+| `control_group` | cs only: the other comparison group. Without never-treated units, `nevertreated` means the last-treated cohort, and the row's label says so. |
+| `anticipation` | cs only: 1 when the base has 0, otherwise 0. |
+| `covariates` | The base estimator without its covariates (skipped when there are none). |
+| `est_method` | cs with covariates only: the other two of `dr`, `ipw`, `reg`. |
+| `cluster` | The unit when the base clusters above it, otherwise the finest assignment level of `did_profile_design`. Skipped for `staggered`. |
+| `drop_cohort` | The sample without each treated cohort in turn (2 to 20 treated cohorts). Units first treated after the last period are never treated within the panel and get no row. |
+
+Each row has `row`, `dimension`, `change`, `estimator` and `status`. A row with `status: "ok"`
+reports `att`, `se`, `ci_lower`, `ci_upper`, `ci_side` (`below`, `includes_zero` or `above`),
+`pvalue`, `diff_from_base`, `same_target`, `cohorts`, `n_units`, `control_group`,
+`cluster_var`, `clustering_applied`, `n_clusters`, `n_treated_clusters`, `dropped_cohort`,
+`overall_source`, the cs settings (`anticipation`, `est_method`), `covariates`, and up to five
+`warnings` and `reliability_notes` (`n_warnings` counts them all). A row that does not apply
+has `status: "skipped"` and a reason in `message`; a row whose estimator failed has
+`status: "error"` and the R message, and the other rows still run.
+
+`same_target` says whether a row estimates the base's target: the same treated cohorts at each
+post-treatment event time its event study estimated (`cohorts` lists them). A row without a
+cohort does not, nor does an `anticipation` row when one of the two specifications leaves out
+a cohort first treated too early to have an unanticipated base period (on `mpdta`, cohort 2004
+under `anticipation = 1`); its note says which one. Compare such a row with an estimate for the
+same cohorts, not with the base.
+
+`summary` gives `base_att`, `base_se`, `base_ci_side`, the counts of rows by status and
+`n_ci_excludes_zero`, then two blocks: `same_target` for the rows that keep the base's target
+(the base included) and `other_target` for the rest. Each block has `n`, `rows`, `att_min`,
+`att_max`, `n_opposite_sign` and `rows_changing_significance` (rows whose 95% CI lies
+differently from the base's: below zero, including zero, or above it; rows without an
+interval are not listed); `same_target` adds `max_abs_diff_from_base`. Without a base estimate
+there is no distance, and without a base sign (an estimate of exactly 0) no `n_opposite_sign`.
+`n_target_unknown` counts rows whose cohorts are not reported (for example `staggered` without
+never-treated units, which has no event study); a note names them. `notes` say how to read the grid: the first warns
+that picking a row after seeing the results is specification searching, and others say that
+rows share the data and are not separate tests, that estimator rows' standard errors come
+from each package's own variance estimator, and what a row with another target estimates.
+
+The base period is not a dimension: for post-treatment periods cs compares each period with
+the last period before g − anticipation under either `base_period`, so the overall ATT does
+not change. Every row runs under the same seed (default 20260101), so each row is
+reproducible and a replay reruns it exactly. Rows that keep the base's units and clusters also
+reuse its bootstrap weights; rows that change the sample or the cluster variable draw
+different ones. Rows are scratch estimates: they stay in memory and are never written to the
+session folder. `npm run test:contracts` checks every row against a direct estimate.
+The time limit is 30 minutes (`DID_MCP_TIMEOUT_DID_ROBUSTNESS_MS`).
 
 ## Build
 
@@ -243,8 +321,8 @@ clear error.
 | `DID_MCP_BRIDGE_SCRIPT` | found next to the server | Path to `r/bridge.R`, for unusual layouts. |
 
 Built-in time limits: 2 minutes per call, 10 minutes for `did_estimate`, 15 minutes for
-`did_compare_estimators` and `did_honest_sensitivity`, and 10 minutes to restore handles
-into a replacement worker.
+`did_compare_estimators` and `did_honest_sensitivity`, 30 minutes for `did_robustness`, and
+10 minutes to restore handles into a replacement worker.
 
 Plots and reports are written to `$TMPDIR/did-mcp/outputs/<session>/`; `did_session` with
 `action: "status"` shows the folder as `pool.outputDir`. The pool sets
@@ -311,11 +389,16 @@ Register the server once. With both the plugin and a `claude mcp add` entry, eve
 ## Register with Other MCP Clients
 
 `did-mcp` uses the standard MCP stdio transport. For other agents, configure the
-client to launch:
+client to launch the single-file bundle, which needs Node 22 or newer and no
+`npm install`:
 
 ```bash
-node /absolute/path/to/DID/mcp/dist/index.js
+node /absolute/path/to/DID/mcp/bundle/did-mcp.mjs
 ```
+
+[`../docs/other-clients.md`](../docs/other-clients.md) has the configuration for OpenAI Codex,
+Cursor (now Grok Build), Antigravity CLI, Gemini CLI, VS Code with GitHub Copilot and Claude
+Desktop.
 
 Set `R_PATH` to the absolute path of `Rscript` when it is not already on the
 client's `PATH`. Most clients accept the `mcpServers` block in

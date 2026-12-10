@@ -82,6 +82,41 @@ influence-function covariance, clustered by state, that Steps 4 and 5 use. The t
 
 - Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
 
+### Robustness grid
+
+`did_robustness` reruns the Callaway–Sant'Anna specification above (row 1) with one choice
+changed per row, under the same seed. "Same target" says whether a row estimates the same
+cohorts at each event time as row 1.
+
+| Row | Change | ATT | SE | 95% CI | Counties | Same target |
+|---:|---|---:|---:|---|---:|---|
+| 1 | base specification | -0.03976 | 0.01708 | [-0.07325, -0.006279] | 500 | yes |
+| 2 | estimator = sa | -0.03995 | 0.01025 | [-0.06003, -0.01987] | 500 | yes |
+| 3 | estimator = bjs | -0.04771 | 0.01866 | [-0.08429, -0.01113] | 500 | yes |
+| 4 | estimator = did2s | -0.04771 | 0.02171 | [-0.09026, -0.005158] | 500 | yes |
+| 5 | estimator = staggered | -0.04705 | 0.01161 | [-0.06982, -0.02429] | 500 | yes |
+| 6 | control_group = nevertreated (base: notyettreated) | -0.03995 | 0.01574 | [-0.0708, -0.009107] | 500 | yes |
+| 7 | anticipation = 1 (base: 0) | -0.04521 | 0.03057 | [-0.1051, 0.01472] | 480 | no |
+| 10 | cluster_var = countyreal (base: state) | -0.03976 | 0.01245 | [-0.06417, -0.01536] | 500 | yes |
+| 11 | without cohort 2004 (20 units) | -0.02311 | 0.01242 | [-0.04745, 0.001239] | 480 | no |
+| 12 | without cohort 2006 (40 units) | -0.04796 | 0.02006 | [-0.08729, -0.008642] | 460 | no |
+| 13 | without cohort 2007 (131 units) | -0.05148 | 0.02432 | [-0.09915, -0.003803] | 369 | no |
+
+- Row 8, no covariates: skipped. The base specification has no covariates; pass xformla_vars to compare estimates with and without them.
+- Row 9, est_method: skipped. Applies to cs with covariates; without covariates dr, ipw and reg give the same estimate.
+
+The rows that keep row 1's target give overall ATTs from -0.04771
+(rows 3 and 4) to -0.03976 (rows 1 and 10).
+Without a cohort the estimate is -0.02311 without 2004 (row 11), -0.04796 without 2006 (row 12) and -0.05148 without 2007 (row 13). Row 7, anticipation = 1, gives -0.04521 for cohorts 2006 and 2007 only: compare it with row 11 (-0.02311), not with row 1.
+No row changes sign.
+The main estimate's 95% CI lies below zero; the 95% CIs of rows 7 and 11 include zero. Against row 1's
+standard error of 0.01708, row 7 (anticipation = 1) has an estimate further from zero and a standard error of 0.03057 and row 11 (without cohort 2004) has an estimate closer to zero and a standard error of 0.01242. The rows share the data and are not separate tests.
+
+The main estimate stays row 1: the grid shows how much it depends on each choice, and picking a
+row after seeing it would be specification searching. The cluster row changes only the standard error; row 10, clustered by countyreal, shows how much
+clustering by state matters and is not an alternative standard error to report. The estimator rows' standard errors come from each package's own variance estimator, and
+`staggered` cannot cluster, so compare those rows by their estimates.
+
 ## 4. Pre-trend power
 
 With the reference period at -1, the pre-test would detect a linear
@@ -127,14 +162,15 @@ largest such change before treatment.
 ## Replay
 
 `did_export_replay` wrote [`replay/`](replay/): `analysis.R` with one block per tool call
-(12 steps), the `did-mcp` R sources, the data, the package versions and the
-expected results. A coauthor reruns it without an agent, Node or the MCP server:
+(13 steps), the `did-mcp` R sources, the data, the package versions, the
+expected results and [`specifications.md`](replay/specifications.md), a table of every
+specification the session estimated. A coauthor reruns it without an agent, Node or the MCP server:
 
 ```bash
 cd docs/examples/mpdta/replay && Rscript analysis.R
 ```
 
-The last rerun printed: `REPLAY MATCH: all 12 steps agree with expected/ (relative tolerance 1e-08).`
+The last rerun printed: `REPLAY MATCH: all 13 steps agree with expected/ (relative tolerance 1e-08).`
 
 ## Files
 
@@ -143,4 +179,4 @@ The last rerun printed: `REPLAY MATCH: all 12 steps agree with expected/ (relati
 - [`replay/`](replay/) — the agent-free replay.
 - `rollout.png`, `event-study.png`, `honestdid.png` — the figures.
 
-Generated 2026-12-09 with R 4.5.2, did 2.5.1, fixest 0.14.2, didimputation 0.5.1, did2s 1.2.1, staggered 1.2.2, bacondecomp 0.1.1, TwoWayFEWeights 2.1.0, pretrends 0.1.0, HonestDiD 0.2.8.
+Generated 2026-12-10 with R 4.5.2, did 2.5.1, fixest 0.14.2, didimputation 0.5.1, did2s 1.2.1, staggered 1.2.2, bacondecomp 0.1.1, TwoWayFEWeights 2.1.0, pretrends 0.1.0, HonestDiD 0.2.8.

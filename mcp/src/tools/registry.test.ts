@@ -23,6 +23,7 @@ const EXPECTED_TOOL_NAMES = [
   "did_plot_rollout",
   "did_estimate",
   "did_compare_estimators",
+  "did_robustness",
   "did_extract_event_study",
   "did_honest_sensitivity",
   "did_power_analysis",
@@ -47,7 +48,7 @@ function payload(result: DidToolResult): Record<string, unknown> {
 }
 
 describe("tool list", () => {
-  it("lists the 17 tools in the documented order", () => {
+  it("lists the 18 tools in the documented order", () => {
     const { registry } = setup();
     expect(registry.names).toEqual(EXPECTED_TOOL_NAMES);
     expect(registry.list().map((tool) => tool.name)).toEqual(EXPECTED_TOOL_NAMES);
@@ -62,10 +63,10 @@ describe("tool list", () => {
     }
   });
 
-  it("marks only did_ping and did_check_panel read-only", () => {
+  it("marks only did_ping, did_check_panel and did_robustness read-only", () => {
     const { registry } = setup();
     const readOnly = registry.list().filter((tool) => tool.annotations.readOnlyHint);
-    expect(readOnly.map((tool) => tool.name)).toEqual(["did_ping", "did_check_panel"]);
+    expect(readOnly.map((tool) => tool.name)).toEqual(["did_ping", "did_check_panel", "did_robustness"]);
     const session = registry.list().find((tool) => tool.name === "did_session");
     expect(session?.annotations.destructiveHint).toBe(true);
   });

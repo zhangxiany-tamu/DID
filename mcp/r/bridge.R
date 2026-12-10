@@ -52,7 +52,7 @@ for (module in c("package_provenance.R", "object_store.R",
                  "step1_load_panel.R", "step1_checks.R", "step1_profile.R",
                  "step1_recode.R", "step1_plots.R",
                  "step3_common.R", "step3_estimators.R", "step3_extractors.R",
-                 "step3_dispatch.R", "step4_power.R", "step5_sensitivity.R",
+                 "step3_dispatch.R", "step3_robustness.R", "step4_power.R", "step5_sensitivity.R",
                  "step45_dispatch.R", "step2_twfe.R", "step2_dispatch.R",
                  "step6_plot.R", "step6_drdid.R", "step6_report.R")) {
   source(file.path(BRIDGE_DIR, module))
@@ -192,6 +192,7 @@ route_method <- function(id, method, params) {
     "recode_never_treated"  = dispatch_recode_never_treated(id, params),
     "estimate"              = dispatch_estimate(id, params),
     "compare_estimators"    = dispatch_compare_estimators(id, params),
+    "robustness"            = dispatch_robustness(id, params),
     "extract_event_study"   = dispatch_extract_event_study(id, params),
     "honest_sensitivity"    = dispatch_honest_sensitivity(id, params),
     "power_analysis"        = dispatch_seeded(id, params, dispatch_power_analysis),

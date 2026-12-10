@@ -20,8 +20,11 @@ The repo formerly known as `DID-skills` (flat-layout, v1) is now `DID` (monorepo
 |---|---|---|
 | `skill-v1.1.0-flat` | Flat (skill at root) | Skill only. |
 | `v2.0.0` | Monorepo (`skill/` + empty `mcp/` scaffold) | Skill relocated, MCP planned. |
-| `v2.1.0` | Monorepo + Claude Code plugin | Skill, full `did-mcp` server (16 tools), `did-pipeline` workflow, plugin and marketplace manifests. |
-| `v2.2.0` | Same | 17 tools (adds the replay export), clustering at the assignment level, `install.sh --check`. |
+| 2.1.0 | Monorepo + Claude Code plugin | Skill, full `did-mcp` server (16 tools), `did-pipeline` workflow, plugin and marketplace manifests. |
+| 2.1.1 | Same | Follows the installed `did` (2.5 and later) when clustering the Callaway–Sant'Anna covariance. |
+| 2.2.0 | Same | 18 tools (adds the replay export and the robustness grid), clustering at the assignment level, `install.sh --check`. |
+
+Releases 2.1.0 and later have no git tag yet; see [Tag reference](#tag-reference).
 
 Skill content between `skill-v1.1.0-flat` and `v2.0.0` was relocated, not modified. After `v2.0.0` the skill's `references/` guides received targeted fixes (notably `print(panelview(...))` and the Sun-Abraham label parser) alongside the MCP build-out.
 
@@ -216,4 +219,8 @@ To add the `did-mcp` server alongside the skill without polluting the skill's in
 
 - `skill-v1.1.0-flat` — last flat-layout tip. Use this if you need the pre-restructure code.
 - `v2.0.0` — first monorepo release. Skill content unchanged from `skill-v1.1.0-flat`; only relocated to `skill/`. Includes an empty `mcp/` scaffold; no tools registered yet.
-- `v2.1.0` — full `did-mcp` server: session/ping, Step 1 (load/check/profile/plot-rollout/recode), Step 2 (TWFE diagnostics), Step 3 (five estimators + compare + extract), Step 4 (power), Step 5 (HonestDiD), plus `did_plot` / `did_drdid` / `did_report`; the `did-pipeline` workflow (renamed from `did-analysis`); the Claude Code plugin; the statistical and runtime fixes from the 2026-12-09 review.
+Releases 2.1.0, 2.1.1 and 2.2.0 have no tag yet. Until they do, 2.1.0 is the commit that
+merged pull request #3 (`007ea4a`) and 2.1.1 the commit that merged pull request #4
+(`d5f855c`). What each release contains:
+
+- 2.1.0 — full `did-mcp` server: session/ping, Step 1 (load/check/profile/plot-rollout/recode), Step 2 (TWFE diagnostics), Step 3 (five estimators + compare + extract), Step 4 (power), Step 5 (HonestDiD), plus `did_plot` / `did_drdid` / `did_report`; the `did-pipeline` workflow (renamed from `did-analysis`); the Claude Code plugin; the statistical and runtime fixes from the 2026-12-09 review.

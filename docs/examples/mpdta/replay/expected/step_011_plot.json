@@ -1,6 +1,6 @@
 {
-  "handle": "plot_3",
-  "source": "honest_result_1",
-  "kind": "honest_sensitivity",
-  "path": "plot_3.png"
+  "handle": "plot_2",
+  "source": "event_study_1",
+  "kind": "event_study",
+  "path": "plot_2.png"
 }

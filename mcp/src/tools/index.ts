@@ -14,6 +14,7 @@ import { didRecodeNeverTreatedTool } from "./didRecodeNeverTreated.js";
 import { didPlotRolloutTool } from "./didPlotRollout.js";
 import { didEstimateTool } from "./didEstimate.js";
 import { didCompareEstimatorsTool } from "./didCompareEstimators.js";
+import { didRobustnessTool } from "./didRobustness.js";
 import { didExtractEventStudyTool } from "./didExtractEventStudy.js";
 import { didHonestSensitivityTool } from "./didHonestSensitivity.js";
 import { didPowerAnalysisTool } from "./didPowerAnalysis.js";
@@ -33,6 +34,7 @@ export const DID_TOOLS: readonly ToolDefinition[] = [
   didPlotRolloutTool,
   didEstimateTool,
   didCompareEstimatorsTool,
+  didRobustnessTool,
   didExtractEventStudyTool,
   didHonestSensitivityTool,
   didPowerAnalysisTool,

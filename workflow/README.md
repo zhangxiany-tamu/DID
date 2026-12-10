@@ -65,6 +65,13 @@ end-to-end and writes an audience-tailored report you can read, plus a machine-r
      event-time composition for thin event times, and its reliability notes. Estimators that
      agree share the data and the parallel-trends assumption: agreement shows the answer does
      not hinge on the comparison group or imputation choice, not that the assumption holds.
+     The synthesis then runs a robustness grid on the primary estimator's main specification
+     (`did_robustness` with the arguments the estimator agent returned as `callArguments`,
+     or the step 3 guide's recipe on the R path): one row per changed choice, including each
+     treated cohort left out, and row 1 must reproduce the primary estimate. Every row goes to
+     `tables/robustness_grid.csv` and into the report; the main estimate stays the primary
+     estimator's, and rows that change the target are compared with an estimate for the same
+     cohorts.
    - Step 4 Power → `pretrends` detectable-trend slopes in outcome units per period, with the
      `implied_bias` and `bias_ratio` that `did_power_analysis` returns for the same target as
      Step 5 (the overall ATT). `biasRatio` is the 50%-power slope's ratio, matching "powered
@@ -180,7 +187,7 @@ Written to `analyses/<slug>/`:
 - `packages-report.md` — installed versions, source revisions, and comparison with the recorded environment.
 - `config.md` — the resolved column mapping and rationale.
 - `01_structure.md` … `05_sensitivity.md` — per-step writeups.
-- `tables/`, `figures/` — every generated CSV and plot.
+- `tables/`, `figures/` — every generated CSV and plot, including `tables/robustness_grid.csv`.
 - `artifact-audit.md` — the consolidated integrity check.
 - `implementation.json` — machine-readable contract: config, the resolved cluster variable and
   its reason (`cluster`), every step result (incl. the `{betahat, tVec, sigma}` event-study

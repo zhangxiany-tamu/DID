@@ -59,7 +59,9 @@ scorers and settings (`AUDIT_SETTINGS`):
 - Step 3: all five estimators return a finite overall ATT (the only allowed
   failure is Sun-Abraham on bank deregulation); the CS overall ATT
   (`aggte(type = "simple")`, universal base period) meets the dataset's range
-  and confidence-interval expectation.
+  and confidence-interval expectation. `did_robustness` varies the CS comparison group,
+  anticipation and the clustering level around that estimate: its base row must equal
+  the CS estimate, and every row that did not run must give a reason.
 - Step 4: a detectable slope for target powers 0.5 and 0.8.
 - Step 5: HonestDiD relative magnitudes on the SA event study, target
   `post_average` (first five post periods, at most five pre periods),

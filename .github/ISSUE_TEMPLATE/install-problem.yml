@@ -1,0 +1,70 @@
+name: Install problem
+description: The plugin, install.sh or a manual setup fails, or the did_* tools are missing.
+title: "[Install]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Run `./install.sh --check` from the repository root first. It checks Node.js,
+        Rscript, the required R packages, the `did-mcp` build, the skill and workflow links
+        and the server registration, prints a fix for each missing item, and writes nothing.
+        For a plugin install, ask Claude to run `did_ping` and read its `setup` field.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name and version.
+      placeholder: e.g. macOS 15 on Apple silicon, Ubuntu 24.04, Windows 11 with WSL
+    validations:
+      required: true
+  - type: input
+    id: r-version
+    attributes:
+      label: R version
+      description: Output of `Rscript --version`.
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`. The server needs Node.js 22 or newer.
+    validations:
+      required: true
+  - type: input
+    id: claude-code-version
+    attributes:
+      label: Claude Code version
+      description: >-
+        Output of `claude --version`. If you use another MCP client, give its name and
+        version.
+    validations:
+      required: true
+  - type: dropdown
+    id: install-route
+    attributes:
+      label: Install route
+      options:
+        - Claude Code plugin (/plugin install)
+        - install.sh
+        - Manual (symlink, claude mcp add or another MCP client)
+    validations:
+      required: true
+  - type: textarea
+    id: check-output
+    attributes:
+      label: Output of ./install.sh --check
+      description: >-
+        Run it from the repository root. For a plugin install without a clone, paste the
+        `setup` field of `did_ping` instead.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command or step that failed, the error, and what you expected.
+    validations:
+      required: true

@@ -180,6 +180,29 @@ async function callTool(name, args) {
     if (!("cs_est" in firstRow) || !("sa_est" in firstRow))
       throw new Error("comparison table row missing cs_est or sa_est");
 
+    // 7b. Robustness grid around the CS specification (creates no handle)
+    const gridPayload = await callTool("did_robustness", {
+      panel_id: "panel_1",
+      outcome_var: "lemp",
+      vary: ["control_group", "cluster"],
+    });
+    const gridBase = gridPayload.rows?.[0];
+    console.log(
+      "OK did_robustness:",
+      `rows=${gridPayload.rows?.length} base_att=${gridBase?.att?.toFixed(4)} ` +
+        `statuses=${gridPayload.rows?.map((r) => r.status).join(",")}`,
+    );
+    if (gridBase?.status !== "ok" || Math.abs(gridBase.att - csPayload.overall.att) > 1e-10)
+      throw new Error(`grid base row should equal the cs estimate (${gridBase?.att} vs ${csPayload.overall.att})`);
+    if (gridPayload.rows.length !== 3 || gridPayload.summary?.n_rows !== 3)
+      throw new Error(`expected 3 grid rows, got ${gridPayload.rows?.length}`);
+    // Neither the comparison group nor the clustering changes the treated cohorts.
+    const okRows = gridPayload.rows.filter((r) => r.status === "ok");
+    if (!okRows.every((r) => r.same_target === true) || gridPayload.summary.same_target?.n !== okRows.length)
+      throw new Error("expected every grid row that ran to keep the base's target");
+    if (!String(gridPayload.notes?.[0]).includes("specification searching"))
+      throw new Error("expected the first grid note to warn against specification searching");
+
     // 8. Extract event study from CS estimate
     const esPayload = await callTool("did_extract_event_study", {
       estimate_id: csPayload.handle,

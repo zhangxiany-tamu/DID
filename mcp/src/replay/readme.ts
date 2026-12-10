@@ -62,6 +62,7 @@ ${stepLines(steps)}
 | \`analysis.R\` | One block per step; each calls the did-mcp R handler with the recorded parameters |
 | \`R/\` | The did-mcp R sources (\`bridge.R\`, handlers, \`replay_runner.R\`) |
 | \`calls.json\` | The recorded steps: tool, method, parameters, handles created |
+| \`specifications.md\` | Every specification the session estimated, with its overall ATT |
 | \`inputs.json\` | Input file names, sizes and SHA-256 checksums |
 | \`environment.json\` | R version, platform, did-mcp version and package versions |
 | \`expected/\` | The original result of each step, for the comparison |

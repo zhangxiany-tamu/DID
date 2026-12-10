@@ -56,7 +56,8 @@ async function runScenario(scenario) {
               assignmentNote: 'ASSIGNMENT_NOTE_SENTINEL' }
           : { clusterVar: 'id', clusterReason: 'unit_fallback' }) },
     diagnostics: { ...base, severity: 'MILD', forbiddenWeightPct: 10, negWeightPct: 1 },
-    estimation: { ...base, primaryEstimator: 'cs', agree: true, cv: 0.1, estimates, comparisonTable: 'Fixture table' },
+    estimation: { ...base, primaryEstimator: 'cs', agree: true, cv: 0.1, estimates, comparisonTable: 'Fixture table',
+      robustnessGrid: 'GRID_TABLE_SENTINEL', robustnessSummary: 'GRID_SUMMARY_SENTINEL' },
     power: { ...base, powerQuality: 'good', biasRatio: 0.5 },
     sensitivity: { ...base, breakdownM: 1.5, breakdownCensored: false, significantOriginal: true,
       target: 'average of post-period effects e=0..3' },
@@ -188,6 +189,18 @@ for (const scenario of scenarios) {
       assert.doesNotMatch(diagnostics.prompt, /TWFE can be trusted(?!")/);
       const synthesis = calls.find(call => call.label === 'estimation');
       assert.match(synthesis.prompt, /NOT independent confirmation/);
+      // The grid reruns the primary specification at the resolved cluster level, and the
+      // report carries it without taking a headline from it.
+      assert.match(synthesis.prompt, /did_robustness/);
+      assert.match(synthesis.prompt, /"drop_cohort"\]/);
+      assert.match(synthesis.prompt, /specification searching/);
+      assert.match(synthesis.prompt, /robustness_grid\.csv/);
+      // It reruns the primary estimate's exact call, checks row 1 against it, and keeps
+      // rows with another target apart from the main estimate.
+      assert.match(synthesis.prompt, /every argument in the primary estimate's callArguments/);
+      assert.match(synthesis.prompt, /check that row 1 equals the primary estimate/);
+      assert.match(synthesis.prompt, /same_target = false/);
+      assert.match(synthesis.prompt, /not separate tests/);
       // A blank clusterVar counts as not given; a detected "level" that is the unit id is the fallback.
       const given = scenario.explicitCluster?.trim() || null;
       const assignment = scenario.detectedCluster && scenario.detectedCluster !== 'id' ? scenario.detectedCluster : null;
@@ -214,6 +227,9 @@ for (const scenario of scenarios) {
       // The report states the cluster variable and why.
       const reportDraft = calls.find(call => /^report(-[a-z]+)?$/.test(call.label));
       assert.match(reportDraft.prompt, new RegExp(`cluster variable "${clusterWant}"`));
+      assert.match(reportDraft.prompt, /GRID_TABLE_SENTINEL/);
+      assert.match(reportDraft.prompt, /GRID_SUMMARY_SENTINEL/);
+      assert.match(reportDraft.prompt, /never a grid row/);
       // Replay: only on the MCP path.
       const replayCalls = calls.filter(call => call.label === 'replay-export');
       if (scenario.path === 'mcp') {
@@ -254,6 +270,7 @@ for (const scenario of scenarios) {
       assert.match(csEstimate.prompt, /did >= 2\.5\.0[^.]*crossprod\(S\)\/n\^2/);
       assert.match(csEstimate.prompt, /older did[^.]*crossprod\(M\)\/G\^2/);
       assert.match(csEstimate.prompt, /-1 - anticipation/);
+      assert.match(csEstimate.prompt, /callArguments/);
     }
     const implementation = JSON.parse(writes.get('implementation.json'));
     if (scenario.skipPackageCheck) {

@@ -30,6 +30,7 @@ import {
   type ReplayMarker,
 } from "./environment.js";
 import { renderReadme } from "./readme.js";
+import { renderSpecifications, specificationRows } from "./specifications.js";
 import {
   type InputManifestEntry,
   type ReplayStep,
@@ -44,7 +45,7 @@ import {
 const EXCLUDED_R_FILES: ReadonlySet<string> = new Set(["install_packages.R"]);
 /** Top-level files every export writes; an overwrite replaces them. */
 const GENERATED_FILES: readonly string[] = [
-  "analysis.R", "calls.json", "inputs.json", "environment.json", "README.md", REPLAY_MARKER_FILE,
+  "analysis.R", "calls.json", "inputs.json", "environment.json", "README.md", "specifications.md", REPLAY_MARKER_FILE,
 ];
 /** Folders of per-step JSON files (expected/ from the export, results/ from a replay run). */
 const STEP_FOLDERS: readonly string[] = ["expected", "results"];
@@ -163,18 +164,35 @@ function copyRSources(rDir: string, dir: string, names: readonly string[]): read
   return names.map((name) => `R/${name}`);
 }
 
+/** Folders removed from paths in recorded results: local ones and those of the input files. */
+function scrubFolders(calls: readonly RecordedCall[], localFolders: readonly string[]): readonly string[] {
+  return [...localFolders, ...calls.flatMap((call) => call.inputs.map((input) => dirname(input.path)))];
+}
+
 function writeExpected(
   dir: string,
   calls: readonly RecordedCall[],
   localFolders: readonly string[],
 ): readonly string[] {
-  const folders = [...localFolders, ...calls.flatMap((call) => call.inputs.map((input) => dirname(input.path)))];
+  const folders = scrubFolders(calls, localFolders);
   mkdirSync(join(dir, "expected"), { recursive: true });
   return calls.map((call) => {
     const name = `expected/${stepFileName(call)}`;
     writeJson(join(dir, name), scrubPaths(call.result ?? null, folders));
     return name;
   });
+}
+
+/** specifications.md: every specification the session estimated, read from path-scrubbed results. */
+function writeSpecificationLog(
+  dir: string,
+  calls: readonly RecordedCall[],
+  localFolders: readonly string[],
+): readonly string[] {
+  const folders = scrubFolders(calls, localFolders);
+  const scrubbed = calls.map((call) => ({ ...call, result: scrubPaths(call.result ?? null, folders) }));
+  writeFileSync(join(dir, "specifications.md"), renderSpecifications(specificationRows(scrubbed)));
+  return ["specifications.md"];
 }
 
 function copyData(dir: string, inputs: readonly InputManifestEntry[], sources: ReadonlyMap<string, string>): readonly string[] {
@@ -223,6 +241,7 @@ export function exportReplay(request: ExportRequest, context: ExportContext): Ex
   const rFiles = copyRSources(context.rDir, dir, rNames);
   const files = [
     ...writeSpecFiles(dir, steps, inputs, context, { includeData, rFiles }),
+    ...writeSpecificationLog(dir, context.calls, context.localFolders),
     ...rFiles,
     ...writeExpected(dir, context.calls, context.localFolders),
     ...(includeData ? copyData(dir, inputs, sources) : []),

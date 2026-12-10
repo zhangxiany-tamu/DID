@@ -87,6 +87,7 @@ Run all five steps and finish with a short report.
   weights;
 - the overall ATT from several heterogeneity-robust estimators, with how many treated
   states each event time rests on, and an event-study plot;
+- a robustness grid that reruns the main specification with one choice changed per row;
 - the linear pre-trend the pre-test would detect with 50% and 80% power, and the bias it
   would cause;
 - HonestDiD intervals for the overall ATT as the allowed violation of parallel trends
@@ -105,6 +106,11 @@ R alone. In brief:
 - The five heterogeneity-robust estimators put the overall effect on log teen employment
   between −0.040 and −0.048, a fall of about 4 to 5 percent. Callaway–Sant'Anna gives
   −0.040, with a 95% CI of [−0.073, −0.006] from 29 state clusters, 13 of them treated.
+- A robustness grid reruns the Callaway–Sant'Anna specification with one choice changed per
+  row. The rows that keep its target, the other estimators included, stay between −0.048
+  and −0.040, and no row changes sign. Without the 2004 cohort the estimate is −0.023, and
+  `anticipation = 1`, which also leaves that cohort out, gives −0.045; both intervals
+  include zero.
 - Event times 2 and 3 rest on one treated state, so their standard errors are unreliable.
 - The pre-test has little power: a linear pre-trend it misses half the time would, if it
   continued, bias the overall ATT by 89% of the estimate.
@@ -226,13 +232,14 @@ restricted data with any cloud model.
 | Path | What it is |
 |---|---|
 | `skill/` | Installable `did-analysis` skill: Markdown workflow guides, curated package recipes, and optional R helpers for installed help and API inspection. Includes the package registry, failure taxonomy, and validation runbook. |
-| `mcp/` | Optional companion `did-mcp` server: a TypeScript MCP server and a persistent R subprocess. Exposes 17 `did_*` tools that run the skill's workflow end to end. |
+| `mcp/` | Optional companion `did-mcp` server: a TypeScript MCP server and a persistent R subprocess. Exposes 18 `did_*` tools that run the skill's workflow end to end. |
 | `workflow/` | The `did-pipeline` [dynamic workflow](https://code.claude.com/docs/en/workflows): one script that runs the five steps across many subagents, with statistical, economic and artifact-QA review at every step and an audience-tailored report. See [`workflow/README.md`](workflow/README.md). |
 | `docs/examples/` | The quick-start example output and its replay folder. |
 | `.claude-plugin/` | Claude Code plugin manifest and marketplace file: one install brings the skill, the server and the workflow. |
 | `install.sh` | Links the skill and workflow into `~/.claude/`, optionally builds and registers `did-mcp`, and with `--check` reports what is missing. |
 | `CITATION.cff` | How to cite this software. |
-| `MIGRATION.md` | Upgrade notes for each release. |
+| `MIGRATION.md`, `CHANGELOG.md` | Upgrade notes and the changes in each release. |
+| `CONTRIBUTING.md` | How to report a problem and how to contribute. |
 
 The parts work independently or together:
 
@@ -249,9 +256,9 @@ The parts work independently or together:
 
 ## MCP tools
 
-The server exposes 17 tools:
+The server exposes 18 tools:
 
-`did_ping`, `did_session`, `did_load_panel`, `did_check_panel`, `did_profile_design`, `did_recode_never_treated`, `did_plot_rollout`, `did_diagnose_twfe`, `did_estimate`, `did_compare_estimators`, `did_extract_event_study`, `did_power_analysis`, `did_honest_sensitivity`, `did_plot`, `did_drdid`, `did_report`, and `did_export_replay`.
+`did_ping`, `did_session`, `did_load_panel`, `did_check_panel`, `did_profile_design`, `did_recode_never_treated`, `did_plot_rollout`, `did_diagnose_twfe`, `did_estimate`, `did_compare_estimators`, `did_robustness`, `did_extract_event_study`, `did_power_analysis`, `did_honest_sensitivity`, `did_plot`, `did_drdid`, `did_report`, and `did_export_replay`.
 
 `did_export_replay` writes the session as a folder with an `analysis.R` that a coauthor or
 referee reruns with `Rscript analysis.R`, using only R and the R packages (no agent, Node
@@ -260,17 +267,31 @@ skill's [`METHOD_MATRIX.md`](skill/METHOD_MATRIX.md) and [`SKILL.md`](skill/SKIL
 which workflow each tool covers, and [`mcp/README.md`](mcp/README.md) documents each tool's
 arguments and the contract changes in each release.
 
+`did_robustness` reruns the main specification with one choice changed per row: the
+estimator, the comparison group, anticipation, covariates, the estimation method, the
+clustering level and, on request, the sample without each treated cohort. Each row says
+whether it still estimates the main specification's target (leaving a cohort out does not),
+and the summary gives, separately for the rows that keep the target and the rest, the range
+of estimates, sign changes and the rows whose 95% confidence interval lies differently with
+respect to zero. Fix the main specification first: choosing a row after seeing the grid is
+specification searching. Every replay export also writes `specifications.md`, a
+table of each specification the session estimated.
+
 ## Use with other agents
 
-The MCP server is not Claude-specific. Any client that can launch a stdio MCP server can register `did-mcp` by running:
+The MCP server is not Claude-specific. [`docs/other-clients.md`](docs/other-clients.md)
+has setup notes for OpenAI Codex, Cursor (now Grok Build), Antigravity CLI, Gemini CLI,
+VS Code with GitHub Copilot and Claude Desktop. Each client launches the single-file server,
+with `R_PATH` pointing at your `Rscript` binary; it needs Node 22 or newer and no
+`npm install`:
 
 ```bash
-node /absolute/path/to/DID/mcp/dist/index.js
+node /absolute/path/to/DID/mcp/bundle/did-mcp.mjs
 ```
 
-with `R_PATH` pointing at your `Rscript` binary. Tool schemas are standard MCP JSON Schema,
-and [`mcp/mcp-config.example.json`](mcp/mcp-config.example.json) has the usual
-`mcpServers` block.
+Tool schemas are standard MCP JSON Schema, and
+[`mcp/mcp-config.example.json`](mcp/mcp-config.example.json) has the usual `mcpServers`
+block.
 
 The skill is portable as context: agents without a Claude-style skill mechanism can load `skill/SKILL.md` and the `references/` guides as normal prompt context and prefer `did_*` tools when the MCP is registered. Native skill-install formats are client-specific; the bundled installer targets Claude Code's `~/.claude/skills/did-analysis/` layout.
 
@@ -290,7 +311,9 @@ the details, and GitHub's "Cite this repository" button formats them.
 Package documentation lookup, the package registry, the validation suites, regenerating
 the example, and the migration from the old `DID-skills` layout are in
 [`docs/maintainers.md`](docs/maintainers.md). Repository conventions are in
-[`AGENTS.md`](AGENTS.md).
+[`AGENTS.md`](AGENTS.md). What changed in each release is in [`CHANGELOG.md`](CHANGELOG.md).
+To report a number that differs from the package called directly, an install problem or
+another bug, or to contribute, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 

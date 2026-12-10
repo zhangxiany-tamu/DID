@@ -115,11 +115,15 @@ describe("did_export_replay", () => {
     expect(out).toMatchObject({ dir: target, steps: 2, include_data: false });
     const files = out.files as string[];
     for (const name of ["analysis.R", "calls.json", "inputs.json", "environment.json", "README.md", "replay.json",
-      "R/bridge.R", "R/replay_runner.R", "expected/step_001_load_panel.json", "expected/step_002_estimate.json"]) {
+      "specifications.md", "R/bridge.R", "R/replay_runner.R", "R/step3_robustness.R",
+      "expected/step_001_load_panel.json", "expected/step_002_estimate.json"]) {
       expect(files).toContain(name);
       expect(existsSync(join(target, name))).toBe(true);
     }
     expect(existsSync(join(target, "data"))).toBe(false);
+    const log = readFileSync(join(target, "specifications.md"), "utf-8");
+    expect(log).toContain("1 specification(s), 1 with an estimate");
+    expect(log).toContain("| 2 | did_estimate | cs | outcome_var=y; base_period=universal; panel_id=panel_1 | -0.0399 |");
   });
 
   it("copies every R module the bridge sources, and not the installer", async () => {

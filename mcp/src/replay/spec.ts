@@ -10,7 +10,7 @@ import type { RecordedCall, RpcMethod } from "../types.js";
 import { ToolInputError } from "../tools/common.js";
 
 /** Methods that draw random numbers (bootstrap, randomized integrals): their seed must be explicit. */
-const SEEDED_METHODS: readonly RpcMethod[] = ["estimate", "compare_estimators", "power_analysis", "drdid"];
+const SEEDED_METHODS: readonly RpcMethod[] = ["estimate", "compare_estimators", "robustness", "power_analysis", "drdid"];
 
 export type ReplayStep = {
   readonly seq: number;

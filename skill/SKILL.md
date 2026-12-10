@@ -98,6 +98,7 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 | TWFE diagnostics (Step 2) | `did_diagnose_twfe` → `twfe_diagnostic_N` | `bacondecomp::bacon` + `TwoWayFEWeights::twowayfeweights` |
 | Estimate (Step 3) | `did_estimate` with estimator ∈ {cs, sa, bjs, did2s, staggered} → `estimate_N`; CS `base_period` defaults to `"universal"`; pass `seed` for reproducible bootstrap draws; covariates (`xformla_vars`) work for cs, sa, did2s, and bjs, and staggered rejects them | Per-package bodies in step-3 guide |
 | Compare estimators | `did_compare_estimators` → envelopes + wide table | Loop over estimators manually |
+| Robustness grid | `did_robustness` on the main specification → one row per changed choice (other estimators; cs `control_group`, `anticipation`, `est_method`; without covariates; unit vs assignment-level clusters; `drop_cohort` on request) + `summary`; no handle | One `att_gt` call per change (step-3 guide, Robustness Grid) |
 | Extract event study | `did_extract_event_study` → `event_study_N` with `{betahat, sigma, tVec}`; pass `min_e` / `max_e` to trim long event windows before Step 4/5 | `HonestDiD:::sunab_beta_vcv` / `aggte(type="dynamic")` |
 | Power analysis (Step 4) | `did_power_analysis` → `power_result_N`; optional `target` and `seed`; each detectable `slope` (outcome units per period) carries `implied_bias` and `bias_ratio` for the target; no `alpha` argument | `pretrends::slope_for_power()` |
 | HonestDiD sensitivity (Step 5) | `did_honest_sensitivity` → `honest_result_N`; `target` defaults to `"overall_att"` (post effects weighted by treated units; `"post_average"`, `"first_post"` or a custom `l_vec` also work); returns `target_estimate`, `target_se` and `notes` (read the notes: thin clusters, fixed-weight SE); `breakdown_M` is the largest tested M whose robust CI excludes zero, read with `breakdown_censored` and `significant_original` | `createSensitivityResults_relativeMagnitudes()` |
@@ -114,18 +115,21 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 3. **Trust the standardized envelope.** `did_estimate` / `did_compare_estimators` return a consistent `{overall, event_study, metadata, handle}` shape; interpret that rather than parsing raw R objects. For `bjs` and `did2s`, `overall` is the package's static ATT, not an average of event-study horizons.
 4. **Always read the `warnings` array on every tool response.** Diagonal-fallback sigma, skipped sub-computations, T/cohort < 3, non-PSD VCOV, and other caveats surface there; propagate them to the user's reading of the result.
 5. **Fall back to code-gen for capabilities the MCP doesn't expose yet.** Not every step guide code block has a tool — e.g., CS compositional diagnostics, wild-cluster bootstrap, and the advanced methods for reversible/continuous treatment. When you need something outside the table above, generate R code from the step guide.
-6. **Cluster at the assignment level.** After `did_profile_design`, if `assignment_note` is present, pass that column as `cluster_var` to every `did_estimate` / `did_compare_estimators` call and tell the user you did. Report the treated-cluster counts (`metadata.clusters`) and relay any few-cluster or event-time cautions; `staggered` cannot cluster.
-7. **Prefer `did_extract_event_study` before Step 4 / Step 5.** Both `did_power_analysis` and `did_honest_sensitivity` consume the canonical `event_study` handle; feeding them raw estimate handles is an error. For `did2s`, extraction retains the full covariance matrix aligned by coefficient names; do not reconstruct it from standard errors alone.
+6. **Cluster at the assignment level.** After `did_profile_design`, if `assignment_note` is present, pass that column as `cluster_var` to every `did_estimate` / `did_compare_estimators` / `did_robustness` call and tell the user you did. Report the treated-cluster counts (`metadata.clusters`) and relay any few-cluster or event-time cautions; `staggered` cannot cluster.
+7. **Fix the main specification before `did_robustness`.** Pass every argument of the main estimate, check that row 1 reproduces it, and report the rows in full as sensitivity; never pick the headline estimate from the grid. Compare a row with `same_target: false` (a cohort left out, or lost to anticipation) with an estimate for the same cohorts, not with the main estimate.
+8. **Prefer `did_extract_event_study` before Step 4 / Step 5.** Both `did_power_analysis` and `did_honest_sensitivity` consume the canonical `event_study` handle; feeding them raw estimate handles is an error. For `did2s`, extraction retains the full covariance matrix aligned by coefficient names; do not reconstruct it from standard errors alone.
 
 ### Canonical route in tool-aware mode
 
 ```text
 did_load_panel → did_check_panel → did_profile_design
                  ├─ CANONICAL route → did_estimate (cs)
+                 │                 → did_robustness  (one change per row)
                  │                 → did_extract_event_study
                  │                 → did_power_analysis / did_honest_sensitivity
                  └─ STAGGERED route → did_diagnose_twfe
                                    → did_estimate (primary) [+ did_compare_estimators]
+                                   → did_robustness  (one change per row)
                                    → did_extract_event_study
                                    → did_power_analysis
                                    → did_honest_sensitivity

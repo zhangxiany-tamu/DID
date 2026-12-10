@@ -125,6 +125,35 @@
   },
   {
     "seq": 7,
+    "tool": "did_robustness",
+    "method": "robustness",
+    "handles_created": [],
+    "params": {
+      "panel_id": "panel_1",
+      "estimator": "cs",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "treat_var": "",
+      "outcome_var": "lemp",
+      "xformla_vars": [],
+      "vary": [
+        "estimator",
+        "control_group",
+        "anticipation",
+        "covariates",
+        "est_method",
+        "cluster",
+        "drop_cohort"
+      ],
+      "cluster_var": "state",
+      "base_period": "universal",
+      "seed": 20231
+    },
+    "input_params": []
+  },
+  {
+    "seq": 8,
     "tool": "did_extract_event_study",
     "method": "extract_event_study",
     "handles_created": [
@@ -137,7 +166,7 @@
     "input_params": []
   },
   {
-    "seq": 8,
+    "seq": 9,
     "tool": "did_power_analysis",
     "method": "power_analysis",
     "handles_created": [
@@ -156,7 +185,7 @@
     "seed_made_explicit": 20260101
   },
   {
-    "seq": 9,
+    "seq": 10,
     "tool": "did_honest_sensitivity",
     "method": "honest_sensitivity",
     "handles_created": [
@@ -171,7 +200,7 @@
     "input_params": []
   },
   {
-    "seq": 10,
+    "seq": 11,
     "tool": "did_plot",
     "method": "plot",
     "handles_created": [
@@ -185,7 +214,7 @@
     "input_params": []
   },
   {
-    "seq": 11,
+    "seq": 12,
     "tool": "did_plot",
     "method": "plot",
     "handles_created": [
@@ -199,7 +228,7 @@
     "input_params": []
   },
   {
-    "seq": 12,
+    "seq": 13,
     "tool": "did_report",
     "method": "report",
     "handles_created": [

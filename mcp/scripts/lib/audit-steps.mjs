@@ -1,4 +1,4 @@
-// The 16 did_* tool checks the MCP audits run on each DID Examples dataset.
+// The did_* tool checks (one per server tool) the MCP audits run on each DID Examples dataset.
 // Arguments come from pure builders (also used by the argument preflight and
 // the offline argument test); expectations come from the shared benchmark
 // table in scripts/did-examples-lib.mjs and scorers in scripts/audit-results.mjs.
@@ -31,10 +31,14 @@ import { argumentProblems } from "./mcp-client.mjs";
 export const AUDIT_TOOLS = Object.freeze([
   "did_ping", "did_session", "did_load_panel", "did_check_panel", "did_profile_design",
   "did_recode_never_treated", "did_plot_rollout", "did_diagnose_twfe", "did_estimate",
-  "did_compare_estimators", "did_extract_event_study", "did_power_analysis",
+  "did_compare_estimators", "did_robustness", "did_extract_event_study", "did_power_analysis",
   "did_honest_sensitivity", "did_plot", "did_drdid", "did_report", "did_export_replay",
 ]);
 const ROLLOUT_SIZE_INCHES = Object.freeze({ width: 9, height: 7 });
+// Dimensions the audit varies around the audited cs estimate: cs-only changes
+// and the clustering level, which are cheap and touch the grid's own code.
+const ROBUSTNESS_VARY = Object.freeze(["control_group", "anticipation", "cluster"]);
+const RELATIVE_TOLERANCE = 1e-8;
 const S = AUDIT_SETTINGS;
 
 // ## Arguments
@@ -70,6 +74,7 @@ export const TOOL_ARGS = Object.freeze({
   did_diagnose_twfe: (p, s) => ({ panel_id: s.panelId, outcome_var: p.loadArgs.outcome_var }),
   did_compare_estimators: (p, s) => ({ panel_id: s.panelId, estimators: [...S.compareEstimators],
     outcome_var: p.loadArgs.outcome_var, ...S.eventStudyWindow, stop_on_error: false }),
+  did_robustness: (p, s) => ({ ...estimateArgs(p, "cs", s.panelId), vary: [...ROBUSTNESS_VARY] }),
   did_extract_event_study: (_p, s) => ({ estimate_id: s.eventStudySource, ...S.eventStudyWindow }),
   did_power_analysis: (_p, s) => ({ event_study_id: s.eventStudyId, target_powers: [...S.powerTargets] }),
   did_honest_sensitivity: (_p, s) => ({ event_study_id: s.eventStudyId, Mbarvec: [...S.honestMbarGrid],
@@ -153,9 +158,27 @@ function scoreEstimateStep(ctx, attempts) {
     payloads: attempts.filter((a) => a.ok).map((a) => a.payload),
     benchmark: { attempts: attempts.map(({ estimator, ok: done, att }) => ({ estimator, ok: done, att })),
       coverage, cs: { ...csScore, ci: [cs?.overall?.ci_lower, cs?.overall?.ci_upper] } },
-    state: { estimateHandles: handles,
+    state: { estimateHandles: handles, csAtt: cs?.overall?.att ?? null,
       eventStudySource: S.eventStudyEstimatorPreference.map((e) => handles[e]).find(Boolean) ?? null },
   });
+}
+
+// The grid's base row is did_estimate with the same arguments, so it must
+// equal the audited cs estimate and keep its own target; rows that did not
+// run must say why.
+function scoreRobustness(ctx, r) {
+  const rows = Array.isArray(r?.rows) ? r.rows : [];
+  const base = rows[0];
+  const csAtt = ctx.state.csAtt;
+  const matchesCs = !Number.isFinite(csAtt) ||
+    Math.abs(base?.att - csAtt) <= RELATIVE_TOLERANCE * Math.max(1, Math.abs(csAtt));
+  const unexplained = rows.filter((row) => row.status !== "ok" && !row.message);
+  const ok = base?.status === "ok" && Number.isFinite(base?.att) && matchesCs && base?.same_target === true &&
+    unexplained.length === 0 && r?.summary?.n_rows === rows.length;
+  const counts = ["ok", "skipped", "error"].map((s) => `${s}=${rows.filter((row) => row.status === s).length}`);
+  return result(ok, `base ATT=${fmt(base?.att)} (cs estimate ${fmt(csAtt)}), rows ${counts.join(", ")}` +
+    (unexplained.length > 0 ? `, ${unexplained.length} row(s) without a reason` : ""), {
+    payloads: [r], benchmark: { base_att: base?.att, cs_att: csAtt, summary: r?.summary ?? null } });
 }
 
 const STEPS = [
@@ -206,6 +229,7 @@ const STEPS = [
     return result(S.compareEstimators.every((e) => envelopes.includes(e)) && rows > 0,
       `envelopes=${envelopes.join(",")}, rows=${rows}`, { payloads: [r] });
   } },
+  { tool: "did_robustness", needs: ["panelId"], run: async (ctx) => scoreRobustness(ctx, await call(ctx, "did_robustness")) },
   { tool: "did_extract_event_study", needs: ["eventStudySource"], run: async (ctx) => {
     const r = await call(ctx, "did_extract_event_study");
     const n = r?.n ?? r?.tVec?.length ?? 0;

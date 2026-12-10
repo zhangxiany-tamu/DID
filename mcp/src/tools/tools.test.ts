@@ -144,6 +144,25 @@ describe("Step 3-5 tools", () => {
     expect(body(badBase).message).toContain("argument 'base_period'");
   });
 
+  it("did_robustness forwards the base specification and vary, and reserves no handle", async () => {
+    const { store, pool, call } = setup();
+    const panelId = seedPanel(store);
+    await call("did_robustness", { panel_id: panelId, vary: ["cluster", "drop_cohort"], cluster_var: "state", seed: 7 });
+    const [method, params, options] = pool.call.mock.calls[0];
+    expect(method).toBe("robustness");
+    expect(params).toMatchObject({
+      estimator: "cs", vary: ["cluster", "drop_cohort"], cluster_var: "state", seed: 7,
+      base_period: "universal", xformla_vars: [],
+    });
+    expect(params).not.toHaveProperty("handle_id");
+    expect(options?.timeoutMs).toBe(1_800_000);
+    const unknown = await call("did_robustness", { panel_id: panelId, vary: ["base_period"] });
+    expect(body(unknown).message).toContain("argument 'vary[0]'");
+    const empty = await call("did_robustness", { panel_id: panelId, vary: [] });
+    expect(body(empty).message).toContain("argument 'vary'");
+    expect(pool.call).toHaveBeenCalledTimes(1);
+  });
+
   it("did_extract_event_study forwards trimming bounds", async () => {
     const { store, pool, call } = setup(createdResponse("event_study_1", "event_study", "list"));
     const estimateId = seedHandle(store, "estimate", "MP");

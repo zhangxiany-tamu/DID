@@ -1,9 +1,11 @@
 {
-  "_comment": "did-mcp in the standard mcpServers format. Claude Code users: run `claude mcp add did-mcp --scope user -e R_PATH=/absolute/path/to/Rscript -- node /absolute/path/to/DID/mcp/dist/index.js` instead (it writes ~/.claude.json), or save this file as .mcp.json in a project root to share the server with that project. Claude Code does not read MCP servers from ~/.claude/settings.json. Other MCP clients take the same block in their own config file. Replace both paths (run `which Rscript`); use the absolute path from `which node` if the client cannot find node.",
+  "_comment": "did-mcp in the standard mcpServers format. Claude Code users: install the plugin or run ./install.sh instead (see the README). Other MCP clients take this block in their own config file; docs/other-clients.md has notes for Codex, Cursor (now Grok Build), Antigravity CLI, Gemini CLI, VS Code and Claude Desktop. Replace both paths (run `which Rscript`); use the absolute path from `which node` if the client cannot find node. The bundle needs Node 22 or newer and no npm install.",
   "mcpServers": {
     "did-mcp": {
       "command": "node",
-      "args": ["/absolute/path/to/DID/mcp/dist/index.js"],
+      "args": [
+        "/absolute/path/to/DID/mcp/bundle/did-mcp.mjs"
+      ],
       "env": {
         "R_PATH": "/absolute/path/to/Rscript"
       }

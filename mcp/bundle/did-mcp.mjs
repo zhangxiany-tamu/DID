@@ -6803,6 +6803,7 @@ var MINUTE_MS = 6e4;
 var DEFAULT_TOOL_TIMEOUT_MS = 2 * MINUTE_MS;
 var ESTIMATE_TIMEOUT_MS = 10 * MINUTE_MS;
 var LONG_TOOL_TIMEOUT_MS = 15 * MINUTE_MS;
+var ROBUSTNESS_TIMEOUT_MS = 30 * MINUTE_MS;
 var RESTORE_TIMEOUT_MS = 10 * MINUTE_MS;
 var GLOBAL_TIMEOUT_ENV = "DID_MCP_TIMEOUT_MS";
 var RECYCLE_AFTER_CALLS_ENV = "DID_MCP_RECYCLE_AFTER_CALLS";
@@ -29204,6 +29205,69 @@ var didCompareEstimatorsTool = defineTool({
   }
 });
 
+// src/tools/didRobustness.ts
+var ROBUSTNESS_DIMENSIONS = [
+  "estimator",
+  "control_group",
+  "anticipation",
+  "covariates",
+  "est_method",
+  "cluster",
+  "drop_cohort"
+];
+var FORWARDED_OPTIONS2 = [
+  "vary",
+  "cluster_var",
+  "control_group",
+  "est_method",
+  "min_e",
+  "max_e",
+  "weights_var",
+  "anticipation",
+  "bstrap",
+  "cband",
+  "base_period",
+  "seed"
+];
+var didRobustnessTool = defineTool({
+  name: "did_robustness",
+  description: "Step 3: rerun a base specification, changing one choice per row, and return the rows with a summary. Dimensions: estimator (the other estimators), control_group, anticipation (0 vs 1) and est_method (cs only; est_method only with covariates), covariates (with vs without), cluster (unit level vs the assignment level) and, only when listed in vary, drop_cohort (the sample without each treated cohort). Each row reports the overall ATT, SE, CI, units and clusters, and same_target: whether it estimates the base's treated cohorts at each post-treatment event time (a row without a cohort does not, nor does an anticipation row that leaves out an early cohort). The summary describes the rows that keep the target apart from the others; a row that does not apply is skipped with a reason. The base row equals did_estimate with the same arguments. Fix and report the base specification before reading the grid. Creates no handles.",
+  inputSchema: external_exports3.strictObject({
+    panel_id: PANEL_ID,
+    estimator: external_exports3.enum(ESTIMATORS).optional().describe("Base estimator. Default 'cs'."),
+    vary: external_exports3.array(external_exports3.enum(ROBUSTNESS_DIMENSIONS)).min(1).optional().describe("Dimensions to vary. Default: every dimension except drop_cohort."),
+    outcome_var: OPTIONAL_OUTCOME,
+    xformla_vars: covariateList(
+      "Base covariates (cs, sa, did2s, bjs). With covariates, the grid adds a row without them and, for cs, rows for the other est_method values."
+    ).optional(),
+    cluster_var: columnName("Base clustering variable. Defaults to the panel's id_var.").optional(),
+    control_group: external_exports3.enum(["nevertreated", "notyettreated"]).optional().describe("CS only. Default 'notyettreated'."),
+    est_method: external_exports3.enum(["dr", "ipw", "reg"]).optional().describe("CS only. Default 'dr'."),
+    min_e: eventTime("Restrict each row's event study to event_time >= min_e.").optional(),
+    max_e: eventTime("Restrict each row's event study to event_time <= max_e.").optional(),
+    weights_var: columnName("Optional sampling-weights column (not staggered).").optional(),
+    anticipation: external_exports3.int().nonnegative().optional().describe("CS only. Default 0."),
+    bstrap: external_exports3.boolean().optional().describe("CS only: bootstrap inference. Default true."),
+    cband: external_exports3.boolean().optional().describe("CS only: uniform confidence band. Default true."),
+    base_period: CS_BASE_PERIOD,
+    seed: RNG_SEED
+  }),
+  timeoutMs: ROBUSTNESS_TIMEOUT_MS,
+  annotations: READ_ONLY,
+  handler: async (input, ctx) => {
+    const schema = requirePanel(ctx.store, input.panel_id);
+    const outcome = requireOutcome(ctx.toolName, input.outcome_var, schema);
+    return runRTool(ctx, "robustness", {
+      panel_id: input.panel_id,
+      estimator: input.estimator ?? "cs",
+      ...panelColumns(schema),
+      outcome_var: outcome,
+      xformla_vars: input.xformla_vars ?? [],
+      ...definedFields(input, FORWARDED_OPTIONS2)
+    });
+  }
+});
+
 // src/tools/didExtractEventStudy.ts
 var didExtractEventStudyTool = defineTool({
   name: "did_extract_event_study",
@@ -29225,7 +29289,7 @@ var didExtractEventStudyTool = defineTool({
 });
 
 // src/tools/didHonestSensitivity.ts
-var FORWARDED_OPTIONS2 = [
+var FORWARDED_OPTIONS3 = [
   "method",
   "Mbarvec",
   "Mvec",
@@ -29277,7 +29341,7 @@ var didHonestSensitivityTool = defineTool({
     return runRTool(ctx, "honest_sensitivity", {
       event_study_id: input.event_study_id,
       handle_id: reserveHandleId(ctx.store, "honest_result"),
-      ...definedFields(input, FORWARDED_OPTIONS2)
+      ...definedFields(input, FORWARDED_OPTIONS3)
     });
   }
 });
@@ -29374,7 +29438,7 @@ var didPlotTool = defineTool({
 });
 
 // src/tools/didDrdid.ts
-var FORWARDED_OPTIONS3 = [
+var FORWARDED_OPTIONS4 = [
   "treated_var",
   "est_method",
   "time_values",
@@ -29416,7 +29480,7 @@ var didDrdidTool = defineTool({
       ...panelColumns(schema),
       outcome_var: outcome,
       xformla_vars: input.xformla_vars ?? [],
-      ...definedFields(input, FORWARDED_OPTIONS3)
+      ...definedFields(input, FORWARDED_OPTIONS4)
     });
   }
 });
@@ -29611,6 +29675,7 @@ ${stepLines(steps)}
 | \`analysis.R\` | One block per step; each calls the did-mcp R handler with the recorded parameters |
 | \`R/\` | The did-mcp R sources (\`bridge.R\`, handlers, \`replay_runner.R\`) |
 | \`calls.json\` | The recorded steps: tool, method, parameters, handles created |
+| \`specifications.md\` | Every specification the session estimated, with its overall ATT |
 | \`inputs.json\` | Input file names, sizes and SHA-256 checksums |
 | \`environment.json\` | R version, platform, did-mcp version and package versions |
 | \`expected/\` | The original result of each step, for the comparison |
@@ -29623,9 +29688,163 @@ Absolute local paths are not stored anywhere in this folder.
 `;
 }
 
+// src/replay/specifications.ts
+var SETTING_KEYS = [
+  "outcome_var",
+  "xformla_vars",
+  "control_group",
+  "anticipation",
+  "est_method",
+  "cluster_var",
+  "weights_var",
+  "base_period",
+  "min_e",
+  "max_e",
+  "bstrap",
+  "cband",
+  "boot",
+  "nboot",
+  "seed",
+  "panel_id"
+];
+var NO_ESTIMATOR = "\u2014";
+var STATUSES = ["ok", "error", "skipped"];
+function asObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+function asNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function asText(value) {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function describeSettings(params) {
+  const parts = SETTING_KEYS.flatMap((key) => {
+    const value = params[key];
+    if (value === void 0 || value === null) return [];
+    if (Array.isArray(value)) return value.length > 0 ? [`${key}=${value.map(String).join("+")}`] : [];
+    return [`${key}=${String(value)}`];
+  });
+  return parts.length > 0 ? parts.join("; ") : "package defaults";
+}
+function envelopeRow(call, estimator, specification, envelope) {
+  const overall = asObject2(asObject2(envelope).overall);
+  return {
+    call: call.seq,
+    tool: call.tool,
+    estimator,
+    specification,
+    status: "ok",
+    att: asNumber(overall.att),
+    se: asNumber(overall.se),
+    ci_lower: asNumber(overall.ci_lower),
+    ci_upper: asNumber(overall.ci_upper),
+    n_units: asNumber(asObject2(asObject2(envelope).metadata).n_units),
+    note: null
+  };
+}
+function failedRow(call, estimator, specification, note) {
+  return {
+    call: call.seq,
+    tool: call.tool,
+    estimator,
+    specification,
+    status: "error",
+    att: null,
+    se: null,
+    ci_lower: null,
+    ci_upper: null,
+    n_units: null,
+    note
+  };
+}
+var fromEstimate = (call) => [
+  envelopeRow(call, asText(call.params.estimator) ?? "unknown", describeSettings(call.params), call.result)
+];
+var fromDrdid = (call) => [envelopeRow(call, "drdid", describeSettings(call.params), call.result)];
+var fromCompare = (call) => {
+  const result = asObject2(call.result);
+  const envelopes = asObject2(result.envelopes);
+  const errors = asObject2(result.errors);
+  const settings = describeSettings(call.params);
+  const estimators = Array.isArray(call.params.estimators) ? call.params.estimators.map(String) : [];
+  return estimators.map(
+    (estimator) => estimator in envelopes ? envelopeRow(call, estimator, settings, envelopes[estimator]) : failedRow(call, estimator, settings, asText(errors[estimator]) ?? "no result returned")
+  );
+};
+var fromRobustness = (call) => {
+  const rows = asObject2(call.result).rows;
+  const base = `base: ${describeSettings(call.params)}`;
+  return (Array.isArray(rows) ? rows : []).map((value) => {
+    const row = asObject2(value);
+    const status = STATUSES.find((s) => s === row.status) ?? "error";
+    return {
+      call: call.seq,
+      tool: call.tool,
+      estimator: asText(row.estimator) ?? (status === "skipped" ? NO_ESTIMATOR : asText(call.params.estimator) ?? ""),
+      specification: row.dimension === "base" ? base : asText(row.change) ?? "unlabelled row",
+      status,
+      att: asNumber(row.att),
+      se: asNumber(row.se),
+      ci_lower: asNumber(row.ci_lower),
+      ci_upper: asNumber(row.ci_upper),
+      n_units: asNumber(row.n_units),
+      note: asText(row.message)
+    };
+  });
+};
+var EXTRACTORS = {
+  estimate: fromEstimate,
+  compare_estimators: fromCompare,
+  drdid: fromDrdid,
+  robustness: fromRobustness
+};
+function specificationRows(calls) {
+  return calls.flatMap((call) => EXTRACTORS[call.method]?.(call) ?? []);
+}
+function formatNumber(value) {
+  return value === null ? "" : String(Number(value.toPrecision(4)));
+}
+function formatCount(value) {
+  return value === null ? "" : String(value);
+}
+function cell(text) {
+  return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+function tableLine(row) {
+  const ci = row.ci_lower === null || row.ci_upper === null ? "" : `[${formatNumber(row.ci_lower)}, ${formatNumber(row.ci_upper)}]`;
+  const status = row.note === null ? row.status : `${row.status}: ${row.note}`;
+  const cells = [
+    String(row.call),
+    row.tool,
+    row.estimator,
+    row.specification,
+    formatNumber(row.att),
+    formatNumber(row.se),
+    ci,
+    formatCount(row.n_units),
+    status
+  ];
+  return `| ${cells.map(cell).join(" | ")} |`;
+}
+function renderSpecifications(rows) {
+  const ran = rows.filter((row) => row.status === "ok").length;
+  const intro = rows.length === 0 ? ["No estimation tool ran in this session."] : [
+    `The session's estimation tools ran ${rows.length} specification(s), ${ran} with an estimate, listed in`,
+    "the order they ran. A report presents one of them as the main result; this log shows the others.",
+    "A call that returned an error was not recorded and is not listed; an estimator that a comparison",
+    "or a robustness grid could not run is listed with its reason. Call numbers match calls.json.",
+    "",
+    "| Call | Tool | Estimator | Specification | ATT | SE | 95% CI | Units | Status |",
+    "|---:|---|---|---|---:|---:|---|---:|---|",
+    ...rows.map(tableLine)
+  ];
+  return ["# Specifications estimated in this session", "", ...intro, ""].join("\n");
+}
+
 // src/replay/spec.ts
 import { basename } from "node:path";
-var SEEDED_METHODS = ["estimate", "compare_estimators", "power_analysis", "drdid"];
+var SEEDED_METHODS = ["estimate", "compare_estimators", "robustness", "power_analysis", "drdid"];
 function isObject2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -29760,6 +29979,7 @@ var GENERATED_FILES = [
   "inputs.json",
   "environment.json",
   "README.md",
+  "specifications.md",
   REPLAY_MARKER_FILE
 ];
 var STEP_FOLDERS = ["expected", "results"];
@@ -29840,14 +30060,23 @@ function copyRSources(rDir, dir, names) {
   for (const name of names) copyFileSync(join5(rDir, name), join5(dir, "R", name));
   return names.map((name) => `R/${name}`);
 }
+function scrubFolders(calls, localFolders) {
+  return [...localFolders, ...calls.flatMap((call) => call.inputs.map((input) => dirname3(input.path)))];
+}
 function writeExpected(dir, calls, localFolders) {
-  const folders = [...localFolders, ...calls.flatMap((call) => call.inputs.map((input) => dirname3(input.path)))];
+  const folders = scrubFolders(calls, localFolders);
   mkdirSync3(join5(dir, "expected"), { recursive: true });
   return calls.map((call) => {
     const name = `expected/${stepFileName(call)}`;
     writeJson(join5(dir, name), scrubPaths(call.result ?? null, folders));
     return name;
   });
+}
+function writeSpecificationLog(dir, calls, localFolders) {
+  const folders = scrubFolders(calls, localFolders);
+  const scrubbed = calls.map((call) => ({ ...call, result: scrubPaths(call.result ?? null, folders) }));
+  writeFileSync2(join5(dir, "specifications.md"), renderSpecifications(specificationRows(scrubbed)));
+  return ["specifications.md"];
 }
 function copyData(dir, inputs, sources) {
   mkdirSync3(join5(dir, "data"), { recursive: true });
@@ -29891,6 +30120,7 @@ function exportReplay(request, context) {
   const rFiles = copyRSources(context.rDir, dir, rNames);
   const files = [
     ...writeSpecFiles(dir, steps, inputs, context, { includeData, rFiles }),
+    ...writeSpecificationLog(dir, context.calls, context.localFolders),
     ...rFiles,
     ...writeExpected(dir, context.calls, context.localFolders),
     ...includeData ? copyData(dir, inputs, sources) : []
@@ -29983,6 +30213,7 @@ var DID_TOOLS = [
   didPlotRolloutTool,
   didEstimateTool,
   didCompareEstimatorsTool,
+  didRobustnessTool,
   didExtractEventStudyTool,
   didHonestSensitivityTool,
   didPowerAnalysisTool,

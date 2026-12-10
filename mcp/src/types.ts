@@ -104,6 +104,7 @@ export type RpcMethod =
   | "recode_never_treated"
   | "estimate"
   | "compare_estimators"
+  | "robustness"
   | "extract_event_study"
   | "honest_sensitivity"
   | "power_analysis"

@@ -1,6 +1,6 @@
 # Difference-in-differences report
 
-Generated 2026-12-09 22:56. The summary comes first; the sections then follow the five steps, and the session's object handles are listed at the end.
+Generated 2026-12-10 00:56. The summary comes first; the sections then follow the five steps, and the session's object handles are listed at the end.
 
 ---
 ## Contents

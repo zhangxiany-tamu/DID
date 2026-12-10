@@ -117,6 +117,25 @@ const PAYLOADS = {
     envelopes: Object.fromEntries(args.estimators.map((e) => [e, { overall: { att: 0.05 } }])),
     table: args.estimators.map((e) => ({ estimator: e, att: 0.05 })),
   }),
+  did_robustness: (args) => {
+    const att = DATASET_RESULTS[dataset].att;
+    const rows = [
+      { row: 1, dimension: "base", change: "base specification", estimator: "cs", status: "ok", att, se: 0.01,
+        same_target: true },
+      { row: 2, dimension: "control_group", change: "control_group = nevertreated (base: notyettreated)",
+        estimator: "cs", status: "ok", att: att + 0.002, se: 0.01, same_target: true },
+      { row: 3, dimension: "cluster", change: "cluster_var", estimator: "cs", status: "skipped",
+        message: "No column above the unit keeps treatment timing constant." },
+    ];
+    const block = { n: 2, rows: [1, 2], att_min: att, att_max: att + 0.002, n_opposite_sign: 0,
+      rows_changing_significance: [] };
+    return { panel: args.panel_id, base_estimator: args.estimator ?? "cs", dimensions: args.vary ?? [], rows,
+      summary: { base_att: att, n_rows: rows.length, n_ok: 2, n_error: 0, n_skipped: 1,
+        same_target: { ...block, max_abs_diff_from_base: 0.002 },
+        other_target: { n: 0, rows: [], n_opposite_sign: null, rows_changing_significance: [] },
+        n_target_unknown: 0 },
+      notes: ["Fix the base specification before reading this grid."], seed_used: 20260101 };
+  },
   did_extract_event_study: () => ({ handle: nextHandle("event_study"), n: 11, tVec: [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5] }),
   did_power_analysis: (args) => ({
     handle: nextHandle("power"),

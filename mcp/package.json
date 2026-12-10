@@ -19,7 +19,7 @@
     "smoke:all": "npm run test:contracts && npm run smoke && npm run smoke:estimators && npm run smoke:edge",
     "validate:real": "node scripts/validate-real-examples.mjs",
     "test": "vitest run",
-    "test:contracts": "cd scripts && Rscript test-estimator-contracts.R && Rscript test-inference-contracts.R",
+    "test:contracts": "cd scripts && Rscript test-estimator-contracts.R && Rscript test-inference-contracts.R && Rscript test-robustness-contracts.R && Rscript test-guide-recipes.R",
     "test:maintenance": "node --test ../scripts/*.test.mjs ../workflow/did-pipeline.test.mjs && node ../scripts/package-maintenance.mjs check && Rscript ../skill/scripts/tests/package-doc.test.R",
     "test:watch": "vitest"
   },

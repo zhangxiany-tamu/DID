@@ -507,6 +507,26 @@ assert(length(collinearity_warning(list(collin.var = c("a", "b")), "SA")) == 1L 
        "collinearity_warning")
 cat("PASS: SA uses last-treated cohort when no never-treated units exist\n")
 
+# CS without never-treated units: did keeps the last-treated cohort (2006 here)
+# as the comparison group under either control_group and drops the periods from
+# its treatment on; with "nevertreated" that cohort is the only comparison group.
+for (cg in c("nevertreated", "notyettreated")) {
+  cs_nn <- suppressWarnings(run_estimator("cs", panel_nn, schema, list(
+    outcome_var = "lemp", control_group = cg, bstrap = FALSE, cband = FALSE), paste0("cs_nn_", cg)))
+  md_cs_nn <- cs_nn$std$metadata
+  want <- if (cg == "nevertreated") "last_treated_cohort" else "notyettreated"
+  assert(identical(md_cs_nn$control_group, want) && identical(md_cs_nn$control_cutoff_period, 2006),
+         sprintf("CS %s without never-treated: control_group / control_cutoff_period", cg))
+  notes_nn <- unlist(md_cs_nn$reliability_notes)
+  assert(any(grepl("2006, the last treated", notes_nn) & grepl("comparison group", notes_nn)),
+         sprintf("CS %s without never-treated: comparison-cohort note missing", cg))
+  assert(!any(grepl("single-unit", notes_nn)), "CS comparison cohort blamed on cohort size")
+}
+assert(is.null(base_cs$std$metadata$control_cutoff_period) &&
+         identical(base_cs$std$metadata$control_group, "notyettreated"),
+       "CS with never-treated units reports a cutoff period")
+cat("PASS: CS names the last-treated cohort as the comparison group without never-treated units\n")
+
 # BJS min_e earlier than the data supports must not error.
 bjs_far <- run_estimator("bjs", panel, schema, list(outcome_var = "lemp", min_e = -10), "bjs_far")
 bjs_def <- run_estimator("bjs", panel, schema, list(outcome_var = "lemp"), "bjs_def")

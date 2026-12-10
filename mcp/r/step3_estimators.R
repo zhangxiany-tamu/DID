@@ -20,18 +20,48 @@ cs_window_args <- function(params) {
   args
 }
 
-# Why did::att_gt left cohorts out. It drops cohorts first treated within the
-# anticipation window after the first period, which have no untreated,
-# unanticipated period (did >= 2.5.0 also drops their units); it treats cohorts
-# first treated after the last period as never treated; other cohorts it leaves
-# out are usually single-unit cohorts.
-cs_dropped_cohort_notes <- function(dropped, first_period, last_period, anticipation) {
+# The last-treated cohort when the panel has no never-treated units as did
+# sees them (G = 0, NA, Inf, or first treated after the last period), else
+# NULL. Under either control_group, did then keeps that cohort as the
+# comparison group, does not estimate it, and drops the periods from its
+# treatment (less anticipation) on; with control_group = "nevertreated" it is
+# the only comparison group.
+cs_last_cohort_control <- function(df, time_var, treat_timing_var) {
+  g <- suppressWarnings(as.numeric(df[[treat_timing_var]]))
+  last_period <- suppressWarnings(max(as.numeric(df[[time_var]]), na.rm = TRUE))
+  never <- never_treated_rows(df, treat_timing_var) | (!is.na(g) & g > last_period)
+  if (any(never) || !any(!is.na(g))) return(NULL)
+  max(g, na.rm = TRUE)
+}
+
+# The comparison group cs used: "last_treated_cohort" (as for sa) when
+# control_group = "nevertreated" found no never-treated units.
+cs_comparison_group <- function(control_group, control_cohort) {
+  if (identical(control_group, "nevertreated") && !is.null(control_cohort)) "last_treated_cohort"
+  else control_group
+}
+
+# Why did::att_gt left cohorts out. Without never-treated units the last
+# cohort is the comparison group (`control_cohort`); it drops cohorts first
+# treated within the anticipation window after the first period, which have no
+# untreated, unanticipated period (did >= 2.5.0 also drops their units); it
+# treats cohorts first treated after the last period as never treated; other
+# cohorts it leaves out are usually single-unit cohorts.
+cs_dropped_cohort_notes <- function(dropped, first_period, last_period, anticipation,
+                                    control_cohort = NULL) {
   if (length(dropped) == 0) return(character())
   g <- suppressWarnings(as.numeric(dropped))
+  notes <- character()
+  if (!is.null(control_cohort) && any(g %in% control_cohort)) {
+    notes <- sprintf(paste("No never-treated units: did::att_gt used cohort %s, the last treated,",
+                           "as the comparison group and dropped the periods from %s on."),
+                     format(control_cohort), format(control_cohort - anticipation))
+    dropped <- dropped[!g %in% control_cohort]
+    g <- g[!g %in% control_cohort]
+  }
   known <- !is.na(g) & is.finite(first_period) & is.finite(last_period)
   early <- known & g <= first_period + anticipation
   late <- known & !early & g > last_period
-  notes <- character()
   if (any(early)) {
     cohorts <- paste(dropped[early], collapse = ", ")
     notes <- c(notes, if (anticipation > 0) {
@@ -91,6 +121,7 @@ est_cs <- function(df, schema, params, handle_id) {
   outcome_var      <- params$outcome_var
   df <- encode_unit_ids(df, id_var)
   input_df <- df
+  control_cohort <- cs_last_cohort_control(input_df, time_var, treat_timing_var)
 
   cluster_var <- params$cluster_var
   if (is.null(cluster_var) || !nzchar(cluster_var)) cluster_var <- id_var
@@ -200,7 +231,8 @@ est_cs <- function(df, schema, params, handle_id) {
   reliability_notes <- as.character(cs_cluster_note(cluster_info))
   periods <- suppressWarnings(range(as.numeric(df[[time_var]]), na.rm = TRUE))
   reliability_notes <- c(reliability_notes, cs_dropped_cohort_notes(
-    dropped_cohorts, first_period = periods[1], last_period = periods[2], anticipation))
+    dropped_cohorts, first_period = periods[1], last_period = periods[2], anticipation,
+    control_cohort))
   if (length(small_cohorts) > 0) {
     reliability_notes <- c(reliability_notes,
       sprintf("Small cohort(s) (< 2 units) present: %s — estimates for these cohorts are unreliable.",
@@ -212,7 +244,9 @@ est_cs <- function(df, schema, params, handle_id) {
     n_obs               = nrow(analysis_df),
     n_units             = n_used_units,
     n_cohorts           = n_cohorts,
-    control_group       = control_group,
+    control_group       = cs_comparison_group(control_group, control_cohort),
+    # First period dropped when the last-treated cohort is the comparison group.
+    control_cutoff_period = if (!is.null(control_cohort)) control_cohort - anticipation,
     cohort_sizes        = cohort_sizes,
     small_cohorts       = small_cohorts,
     dropped_cohorts     = as.list(dropped_cohorts),

@@ -32,6 +32,9 @@ const REPLAY_DIR = join(HERE, "replay");
 const SEED = 20231;
 const CLUSTER_VAR = "state";
 const ESTIMATORS = ["cs", "sa", "bjs", "did2s", "staggered"];
+// Every dimension did_robustness offers, including each cohort left out.
+const ROBUSTNESS_VARY = ["estimator", "control_group", "anticipation", "covariates", "est_method",
+  "cluster", "drop_cohort"];
 const ESTIMATOR_NAMES = {
   cs: "Callaway–Sant'Anna", sa: "Sun–Abraham", bjs: "Imputation (Borusyak–Jaravel–Spiess)",
   did2s: "Two-stage DiD (Gardner)", staggered: "Roth–Sant'Anna (staggered)",
@@ -51,7 +54,9 @@ const ci = (lb, ub) => `[${sig(lb)}, ${sig(ub)}]`;
 // Rounded down: the robust interval excludes zero at every M̄ up to the breakdown value.
 const floor3 = (x) => (Number.isFinite(x) ? String(Math.floor(x * 1000) / 1000) : "NA");
 // "2004, 2006 or 2007"
-const orList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
+const joinLast = (word) => (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${word} ${xs.at(-1)}`);
+const orList = joinLast("or");
+const andList = joinLast("and");
 // jsonlite writes a length-1 vector as a scalar.
 const asArray = (x) => (x === undefined || x === null ? [] : [].concat(x));
 
@@ -80,6 +85,9 @@ async function runAnalysis(client, dataPath) {
   const twfe = await call("did_diagnose_twfe", { panel_id: panel.handle });
   const compare = await call("did_compare_estimators", { panel_id: panel.handle,
     estimators: ESTIMATORS, seed: SEED, cluster_var: CLUSTER_VAR });
+  const grid = await call("did_robustness", { panel_id: panel.handle, estimator: "cs", seed: SEED,
+    cluster_var: CLUSTER_VAR, vary: ROBUSTNESS_VARY });
+  checkGridBase(grid, compare.envelopes.cs);
   const eventStudy = await call("did_extract_event_study", { estimate_id: compare.envelopes.cs.handle });
   const power = await call("did_power_analysis", { event_study_id: eventStudy.handle,
     target_powers: [0.5, 0.8] });
@@ -91,8 +99,19 @@ async function runAnalysis(client, dataPath) {
     title: "HonestDiD relative magnitudes: overall ATT" });
   const report = await call("did_report", {});
   const replay = await call("did_export_replay", { dir: REPLAY_DIR, include_data: true, overwrite: true });
-  return { ping, check, profile, rollout, twfe, compare, eventStudy, power, honest, esPlot, honestPlot,
-    report, replay };
+  return { ping, check, profile, rollout, twfe, compare, grid, eventStudy, power, honest, esPlot,
+    honestPlot, report, replay };
+}
+
+// The grid's base row reruns the Callaway–Sant'Anna estimate above with the
+// same arguments and seed, so it must reproduce it.
+function checkGridBase(grid, cs) {
+  const base = grid.rows?.[0];
+  const same = (a, b) => Math.abs(a - b) <= 1e-10 * Math.max(1, Math.abs(b));
+  if (base?.status !== "ok" || !same(base.att, cs.overall.att) || !same(base.se, cs.overall.se)) {
+    throw new Error(`did_robustness base row ${base?.att} (SE ${base?.se}) differs from the cs estimate ` +
+      `${cs.overall.att} (SE ${cs.overall.se})`);
+  }
 }
 
 // ## Replay
@@ -137,6 +156,7 @@ function results(run, replayCheck) {
       weights: twfe.weights, recommendation: twfe.recommendation },
     estimates: Object.fromEntries(ESTIMATORS.map((e) => [e, estimateRow(compare.envelopes[e])])),
     estimatorErrors: compare.errors,
+    robustness: { rows: run.grid.rows, summary: run.grid.summary, notes: asArray(run.grid.notes) },
     clusters: cs.metadata.clusters,
     reliabilityNotes: asArray(cs.metadata.reliability_notes),
     eventStudy: cs.event_study,
@@ -172,6 +192,88 @@ is not five independent confirmations: all five use the same data and rely on pa
 |---|---|---:|---:|---|
 ${rows.join("\n")}
 ${unclustered ? "\n¹ `staggered` cannot cluster: its standard error treats counties as independent.\n" : ""}`;
+}
+
+// Where a row's 95% CI lies.
+const SIDE_WORDS = { below: "lies below zero", above: "lies above zero", includes_zero: "includes zero" };
+const SIDE_WORDS_PLURAL = { below: "lie below zero", above: "lie above zero", includes_zero: "include zero" };
+
+// A grid row's change without its parenthetical: "anticipation = 1", "without cohort 2004".
+const shortChange = (row) => row.change.replace(/ \(.*\)$/, "");
+const rowList = (rows) => `row${rows.length > 1 ? "s" : ""} ${andList(rows.map((row) => String(row.row)))}`;
+
+// The rows that changed the target: the cohorts left out, then any other row
+// (anticipation), compared with the row for the same cohorts.
+function otherTargetText(others, ran) {
+  const dropped = others.filter((row) => row.dimension === "drop_cohort");
+  const lines = dropped.length
+    ? [`Without a cohort the estimate is ${andList(dropped.map((row) =>
+        `${sig(row.att)} without ${String(row.dropped_cohort)} (row ${row.row})`))}.`]
+    : [];
+  for (const row of others.filter((other) => other.dimension !== "drop_cohort")) {
+    const cohorts = asArray(row.cohorts).join();
+    const twin = dropped.find((other) => asArray(other.cohorts).join() === cohorts);
+    lines.push(`Row ${row.row}, ${shortChange(row)}, gives ${sig(row.att)} for cohorts ` +
+      `${andList(asArray(row.cohorts).map(String))} only` +
+      (twin ? `: compare it with row ${twin.row} (${sig(twin.att)}), not with row 1.` : "."));
+  }
+  return lines.join(" ");
+}
+
+// Rows whose interval lies differently from the main one's, and what moved.
+function flipText(flipped, base, baseSide) {
+  const sides = [...new Set(flipped.map((row) => row.ci_side))];
+  const where = sides.map((side) => {
+    const rows = flipped.filter((row) => row.ci_side === side);
+    return `the 95% CI${rows.length > 1 ? "s" : ""} of ${rowList(rows)} ${(rows.length > 1 ? SIDE_WORDS_PLURAL : SIDE_WORDS)[side]}`;
+  });
+  const moved = flipped.map((row) => `row ${row.row} (${shortChange(row)}) has an estimate ` +
+    `${Math.abs(row.att) < Math.abs(base.att) ? "closer to" : "further from"} zero and a standard error of ${sig(row.se)}`);
+  return `The main estimate's 95% CI ${SIDE_WORDS[baseSide]}; ${andList(where)}. Against row 1's
+standard error of ${sig(base.se)}, ${andList(moved)}. The rows share the data and are not separate tests.`;
+}
+
+function robustnessSection(r) {
+  const g = r.robustness;
+  const s = g.summary;
+  const ran = g.rows.filter((row) => row.status === "ok");
+  const base = ran[0];
+  const notRun = g.rows.filter((row) => row.status !== "ok");
+  const rows = ran.map((row) => `| ${row.row} | ${row.change} | ${sig(row.att)} | ${sig(row.se)} | ` +
+    `${ci(row.ci_lower, row.ci_upper)} | ${row.n_units} | ${row.same_target ? "yes" : "no"} |`);
+  const skipped = notRun.map((row) => `- Row ${row.row}, ${row.change}: ${row.status}. ${row.message}`);
+  const keep = ran.filter((row) => row.same_target === true);
+  // Rows at an end of the range, at the precision the table shows.
+  const at = (value) => rowList(keep.filter((row) => sig(row.att) === sig(value)));
+  const others = ran.filter((row) => row.same_target === false);
+  const flipped = ran.filter((row) => row.row !== 1 && row.ci_side && row.ci_side !== s.base_ci_side);
+  const signs = (s.same_target.n_opposite_sign ?? 0) + (s.other_target.n_opposite_sign ?? 0);
+  const cluster = ran.find((row) => row.dimension === "cluster");
+  const unclustered = ran.find((row) => row.dimension === "estimator" && row.clustering_applied === false);
+  return `### Robustness grid
+
+\`did_robustness\` reruns the Callaway–Sant'Anna specification above (row 1) with one choice
+changed per row, under the same seed. "Same target" says whether a row estimates the same
+cohorts at each event time as row 1.
+
+| Row | Change | ATT | SE | 95% CI | Counties | Same target |
+|---:|---|---:|---:|---|---:|---|
+${rows.join("\n")}
+${skipped.length ? `\n${skipped.join("\n")}\n` : ""}
+The rows that keep row 1's target give overall ATTs from ${sig(s.same_target.att_min)}
+(${at(s.same_target.att_min)}) to ${sig(s.same_target.att_max)} (${at(s.same_target.att_max)}).
+${otherTargetText(others, ran)}
+${signs === 0 ? "No row changes sign." : `${signs} row(s) change sign.`}
+${flipped.length === 0 ? `Every 95% CI ${SIDE_WORDS[s.base_ci_side]}, like the main estimate's.`
+    : flipText(flipped, base, s.base_ci_side)}
+
+The main estimate stays row 1: the grid shows how much it depends on each choice, and picking a
+row after seeing it would be specification searching.${cluster && cluster.cluster_var !== r.clusters?.var
+    ? ` The cluster row changes only the standard error; row ${cluster.row}, clustered by ${cluster.cluster_var}, shows how much
+clustering by ${r.clusters?.var} matters and is not an alternative standard error to report.` : ""}${unclustered
+    ? ` The estimator rows' standard errors come from each package's own variance estimator, and
+\`staggered\` cannot cluster, so compare those rows by their estimates.` : ""}
+`;
 }
 
 function eventStudySection(r) {
@@ -292,6 +394,7 @@ its bias.
 ${estimatesSection(r)}
 ${eventStudySection(r)}
 ${cautions ? `\n**Cautions.**\n\n${cautions}\n` : ""}
+${robustnessSection(r)}
 ## 4. Pre-trend power
 
 ${powerSection(r)}
@@ -303,8 +406,9 @@ ${sensitivitySection(r)}
 ## Replay
 
 \`did_export_replay\` wrote [\`replay/\`](replay/): \`analysis.R\` with one block per tool call
-(${r.replay.steps} steps), the \`did-mcp\` R sources, the data, the package versions and the
-expected results. A coauthor reruns it without an agent, Node or the MCP server:
+(${r.replay.steps} steps), the \`did-mcp\` R sources, the data, the package versions, the
+expected results and [\`specifications.md\`](replay/specifications.md), a table of every
+specification the session estimated. A coauthor reruns it without an agent, Node or the MCP server:
 
 \`\`\`bash
 cd docs/examples/mpdta/replay && Rscript analysis.R

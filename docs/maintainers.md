@@ -56,6 +56,14 @@ npm run smoke:recycle    # same core smoke path with forced R worker recycling
 npm run validate:real    # real-data audit on the DID Examples datasets
 ```
 
+`npm run test:contracts` (part of `smoke:all`) runs four R suites in `mcp/scripts/`: the
+estimator and inference contracts, the robustness grid contracts (each `did_robustness`
+row against a direct estimate) and the step guide recipes (R blocks the guides ask an
+agent to copy, run against the MCP and the packages). `npm run test:maintenance` includes
+`scripts/doc-claims.test.mjs`, which fails when a document's tool list or tool count, an
+estimator count or the lock file's version disagrees with the code, or when
+`skill/SKILL.md` grows past 24,000 bytes.
+
 `npm run validate:real` writes ignored reports under `mcp/validation-output/`. The six real
 datasets are not distributed with this repository: put a local copy in
 `validation-data/did-examples/` (gitignored) or pass `--examples-dir PATH`. See

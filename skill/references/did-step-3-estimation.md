@@ -15,6 +15,7 @@
   - [Interpreting Multi-Estimator Comparison](#interpreting-multi-estimator-comparison)
   - [Diagnosing SA Ran But Is Biased](#diagnosing-sa-ran-but-is-biased)
   - [Estimator Failure / Fallback Decision Tree](#estimator-failure--fallback-decision-tree)
+- [Robustness Grid](#robustness-grid)
 - [Common Pitfalls](#common-pitfalls)
 - [Clustering Standard Errors](#clustering-standard-errors)
   - [Clustering at the Assignment Level](#clustering-at-the-assignment-level)
@@ -35,12 +36,13 @@ All examples use `did::mpdta` (500 counties, 2003-2007, cohorts 2004, 2006 and 2
 
 ## Tool-Aware Path
 
-When `did-mcp` is registered, run estimators via the three Step 3 tools instead of writing the per-package R by hand. Each tool converts the never-treated coding for its estimator and returns a standardized `{overall, event_study, metadata, handle}` envelope.
+When `did-mcp` is registered, run estimators via the Step 3 tools instead of writing the per-package R by hand. `did_estimate` and `did_compare_estimators` convert the never-treated coding for each estimator and return a standardized `{overall, event_study, metadata, handle}` envelope.
 
 | Goal | Tool | Notes |
 |---|---|---|
 | Run one of five estimators | `did_estimate` with `estimator` ∈ {`cs`, `sa`, `bjs`, `did2s`, `staggered`} | `cs` → `did::att_gt` + `aggte` (`base_period = "universal"` by default; optional `seed`), `sa` → `fixest::feols` + `sunab`, `bjs` → `didimputation::did_imputation` (no balance requirement), `did2s` → `did2s::did2s` (all fixed effects kept), `staggered` → `staggered::staggered`. The overall ATT for `bjs` and `did2s` is each package's static ATT. |
 | Run several and compare | `did_compare_estimators` with an `estimators` array | Per-estimator envelopes plus a wide table keyed on `event_time`. |
+| See how much the estimate depends on each choice | `did_robustness` on the main specification | One row per changed choice: the other estimators; cs `control_group`, `anticipation` and `est_method`; without covariates; unit vs assignment-level clusters; and, when `vary` includes `drop_cohort`, the sample without each treated cohort. Returns `rows`, `summary` and `notes`; creates no handle. See [Robustness Grid](#robustness-grid). |
 | Pull a canonical event study | `did_extract_event_study` on any `estimate_N` handle | Returns `{betahat, sigma, tVec, sigma_is_diagonal_fallback, fallback_reason, vcov_source, reference_period}`. CS uses the influence-function covariance (see [Clustering](#clustering-standard-errors)), SA uses `HonestDiD:::sunab_beta_vcv`, did2s its full `vcov()`. BJS and staggered report standard errors only, so their `sigma` is diagonal and flagged. `reference_period` is the omitted event time: -1, or -1 - anticipation for CS. The pre-period coefficients of did2s and staggered are not comparable placebo estimates and the tools warn about it: use `cs` or `sa` for Steps 4-5. |
 
 **Always-treated units** (first treated at or before the first sample period) are dropped before every estimator, as `did` does; the count is `metadata.n_always_treated_dropped`, with the warning "Dropped N always-treated unit(s) ...". **SA without never-treated units** uses the last-treated cohort G as the control and drops periods >= G; the metadata then has `control_group = "last_treated_cohort"` and `control_cutoff_period = G`.
@@ -102,7 +104,7 @@ install.packages("did")
 **`att_gt(yname, tname, idname, gname, data, ...)`** -- Group-time ATTs
 
 Key parameters (defaults in `did` 2.3.0):
-- `control_group`: `"nevertreated"` (default) or `"notyettreated"` (adds not-yet-treated units; required when there are no never-treated units).
+- `control_group`: `"nevertreated"` (default) or `"notyettreated"` (adds not-yet-treated units). Without never-treated units, `did` uses the last-treated cohort as the comparison group under either choice and drops the periods from its adoption on; the MCP then reports `control_group = "last_treated_cohort"` for `"nevertreated"`.
 - `base_period`: `"varying"` (default) or `"universal"`. Use `"universal"` for any event study passed to Steps 4-5: every coefficient is then relative to `e = -1`, which is normalized to 0. With `"varying"`, pre-period estimates are period-to-period changes. The overall ATT is the same under both.
 - `est_method`: `"dr"` (doubly robust, default), `"ipw"`, or `"reg"`.
 - `xformla`: covariate formula (e.g., `~ lpop`).
@@ -775,6 +777,80 @@ Estimator failed or unreliable?
 > Estimator failure is often informative about data structure (small cohorts, panel gaps, collinearity). Diagnose the failure before switching estimators.
 
 ---
+
+## Robustness Grid
+
+Fix the main specification and report it first. A robustness grid then reruns it with one choice changed per row, so the reader sees how much the estimate depends on each choice. Report every row, including rows that failed. Choosing the specification after seeing the grid is specification searching.
+
+With the MCP, call `did_robustness` with the main specification's arguments. Without it, loop over the changed arguments of `att_gt`. Every row runs under the same seed, so each row is reproducible. Rows that keep the main specification's units and clusters also reuse its bootstrap weights, so their standard errors differ only through the change; rows that change the sample or the cluster variable draw different weights.
+
+```r
+library(did)
+data(mpdta)
+mpdta$state <- mpdta$countyreal %/% 1000   # the level treatment was assigned at
+
+# The main specification
+base <- list(yname = "lemp", tname = "year", idname = "countyreal",
+             gname = "first.treat", data = mpdta, xformla = ~ lpop,
+             control_group = "notyettreated", anticipation = 0,
+             est_method = "dr", clustervars = "state",
+             base_period = "universal", bstrap = TRUE, cband = TRUE)
+seed <- 20260101
+
+# One change per row; every other argument stays as in `base`
+changes <- list(
+  "base specification"           = list(),
+  "control_group = nevertreated" = list(control_group = "nevertreated"),
+  "anticipation = 1"             = list(anticipation = 1),
+  "no covariates"                = list(xformla = ~ 1),
+  "est_method = ipw"             = list(est_method = "ipw"),
+  "est_method = reg"             = list(est_method = "reg"),
+  "cluster_var = countyreal"     = list(clustervars = "countyreal"))
+# Without a cohort, the target becomes the remaining cohorts' ATT
+for (g in sort(setdiff(unique(mpdta$first.treat), 0))) {
+  changes[[paste("without cohort", g)]] <- list(data = mpdta[mpdta$first.treat != g, ])
+}
+
+grid_row <- function(change) {
+  args <- base
+  args[names(change)] <- change   # not modifyList(): it would merge data frames
+  set.seed(seed)
+  fit <- tryCatch({
+    gt <- do.call(att_gt, args)
+    list(gt = gt, simple = aggte(gt, type = "simple"))
+  }, error = function(e) e)
+  if (inherits(fit, "error")) {
+    return(data.frame(att = NA_real_, se = NA_real_, cohorts = NA_character_,
+                      error = conditionMessage(fit)))
+  }
+  post <- fit$gt$t >= fit$gt$group   # the cells the overall ATT averages
+  data.frame(att = fit$simple$overall.att, se = fit$simple$overall.se,
+             cohorts = paste(sort(unique(fit$gt$group[post])), collapse = " "),
+             error = NA_character_)
+}
+grid <- cbind(change = names(changes), do.call(rbind, lapply(changes, grid_row)),
+              row.names = NULL)
+grid$ci_lower <- grid$att - qnorm(0.975) * grid$se
+grid$ci_upper <- grid$att + qnorm(0.975) * grid$se
+grid$same_target <- grid$cohorts == grid$cohorts[1]   # the main estimate's cohorts
+grid$diff_from_base <- grid$att - grid$att[1]
+grid
+```
+
+Add the other estimators' overall ATTs, with the same outcome, covariates and clustering, from the [Multi-Estimator Comparison Template](#multi-estimator-comparison-template) and [Covariate Syntax Across Estimators](#covariate-syntax-across-estimators) (for `sunab`, `i(year, lpop, ref = 2003)`); `staggered` takes no covariates and cannot cluster.
+
+On `mpdta` the main estimate is -0.0414. Rows that keep its target stay between -0.0418 (never-treated comparison group) and -0.0398 (no covariates). Rows that change the target give -0.0241 without cohort 2004, -0.0510 without 2006, -0.0523 without 2007, and -0.0455 with `anticipation = 1`, which loses cohort 2004 (compare it with -0.0241). No row changes sign. The 95% CI includes zero for `anticipation = 1` and without cohort 2007, and with `did` before 2.5 also without cohort 2004.
+
+How to read it:
+
+- **Compare rows with the same target.** A row without a cohort, and the `anticipation = 1` row on `mpdta`, estimate the overall ATT of other cohorts (`same_target` is `FALSE`). Compare such a row with an estimate for the same cohorts, not with the main estimate. The MCP marks these rows and summarizes them apart.
+- **Flag** a row with the opposite sign, and a row whose 95% CI includes zero when the main one's excludes it, or the reverse. Say what the row changed.
+- **Rows are not separate tests.** They share the data, so when the main CI is close to zero some rows will cross it even if every specification is valid. For each flagged row, say whether the estimate moved toward zero or the interval widened (fewer units or treated clusters). A row's CI does not test its difference from the main estimate.
+- **The cluster row** changes only the standard error, provided the cluster column has no missing values (`did` drops rows with a missing cluster value). The unit-level row shows how much clustering matters; it is not an alternative standard error to report.
+- **A row without a cohort** estimates the remaining cohorts' overall ATT. A large change means that cohort's effects differ from the rest's (often because it is observed at longer exposures) and carry much weight; it is not evidence against the main estimate. With not-yet-treated controls, leaving a cohort out also removes it from earlier cohorts' comparison group. Without never-treated units, `did` and `sunab` use the last-treated cohort as the comparison group, not part of the target: leaving it out makes the next cohort the comparison group and drops the periods from its adoption on.
+- **`anticipation = 1`** moves each cohort's base period to the last period before g - 1 and, with not-yet-treated controls, uses as controls only cohorts untreated through t + 1. A cohort first treated in the second sample period has no base period and is left out, so the row estimates the remaining cohorts' ATT.
+- **Estimator rows** estimate the same overall ATT in a balanced panel but rest on different comparison groups and assumptions, and each package computes its own standard error. Compare them by their estimates more than by their intervals.
+- **The base period is not a row.** For post-treatment periods, `did` compares each period with the last period before g - anticipation under either `base_period`, so the overall ATT is the same. With `did` before 2.5, treat a row whose warnings include "internal 2x2 DiD" as failed: those versions can count a failed post-treatment cell as 0 in the overall ATT.
 
 ## Common Pitfalls
 

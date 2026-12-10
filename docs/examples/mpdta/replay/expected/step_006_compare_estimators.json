@@ -89,6 +89,7 @@
         "n_units": 500,
         "n_cohorts": 3,
         "control_group": "notyettreated",
+        "control_cutoff_period": null,
         "cohort_sizes": {
           "2004": 20,
           "2006": 40,
