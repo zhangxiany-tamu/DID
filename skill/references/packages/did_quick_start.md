@@ -29,7 +29,7 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 - The GitHub repo has an `R/honest_did/` bridge (`honest_did.AGGTEobj`), but did 2.3.0 does not ship it. HonestDiD 0.2.6 has the same method internally (`HonestDiD:::honest_did`); it stops unless `base_period = "universal"` and targets one event time.
 - `conditional_did_pretest()` fails on its own documented example in did 2.3.0; do not rely on it.
-- `clustervars` takes one column name; clustered standard errors need `bstrap = TRUE`.
+- `clustervars` takes one column name. `did` 2.5.0 and later cluster with or without the bootstrap; earlier versions need `bstrap = TRUE`.
 - `att_gt()` drops units with a missing period unless `allow_unbalanced_panel = TRUE`, which switches to noisier repeated cross-section estimators.
 - Test suite is broad: point estimates, inference, pretest behavior, simulation consistency, and user bug regressions.
 

@@ -114,6 +114,14 @@ three coordinated parts:
 
 ## Current State (2026-12-09)
 
+### Completed in 2.1.1
+
+- `did` 2.5 compatibility. The Callaway–Sant'Anna clustered covariance follows the installed
+  `did` in the MCP, the step guides and the workflow. From 2.5.0, `did` sums the influence
+  function within clusters (over n²), with or without the bootstrap. Earlier versions average
+  it within clusters (over G²) and cluster only with the bootstrap. This fixes the R
+  contracts CI job, which installs the latest CRAN releases.
+
 ### Completed in 2.1.0
 
 - Statistical fixes from the [2026-12-09 review](docs/maintenance/review-2026-12-09.md):

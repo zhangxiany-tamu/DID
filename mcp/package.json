@@ -1,6 +1,6 @@
 {
   "name": "did-mcp",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "description": "MCP server exposing the DID analysis workflow as agent-callable tools",
   "main": "dist/index.js",

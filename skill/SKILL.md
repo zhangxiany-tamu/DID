@@ -15,7 +15,7 @@ description: >
   (DIDmultiplegtDYN, fect, contdid, DIDHAD, triplediff, synthdid).
 metadata:
   author: Xianyang Zhang
-  version: "2.1.0"
+  version: "2.1.1"
   category: statistics
   tags: "causal-inference, difference-in-differences, econometrics, event-study, R"
 ---

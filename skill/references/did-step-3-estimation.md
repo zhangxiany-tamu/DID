@@ -104,7 +104,7 @@ Key parameters (defaults in `did` 2.3.0):
 - `xformla`: covariate formula (e.g., `~ lpop`).
 - `anticipation`: periods of anticipation (default 0).
 - `bstrap = TRUE`, `cband = TRUE`: multiplier bootstrap with simultaneous bands. Call `set.seed()` first; results vary slightly between runs.
-- `clustervars`: one column name (e.g., `"state"`). A vector of two names errors. Clustering needs `bstrap = TRUE`; with `bstrap = FALSE` the standard errors ignore it (with a warning).
+- `clustervars`: one column name (e.g., `"state"`). A vector of two names errors. `did` 2.5.0 and later cluster with or without the bootstrap (`bstrap = FALSE` gives analytical cluster-robust standard errors). Earlier versions cluster only with `bstrap = TRUE`; with `bstrap = FALSE` their standard errors ignore it (with a warning).
 - `allow_unbalanced_panel`: `FALSE` (default) drops every unit with a missing period ("Converting to balanced panel by dropping them"). `TRUE` keeps them but switches to the repeated cross-section estimators (no within-unit differencing), which can be much noisier: with 5% of `mpdta` rows removed at random, the overall ATT is -0.046 (SE 0.015) after dropping the 111 incomplete units and 0.033 (SE 0.044) with `TRUE`. Compare with BJS or Gardner, which use the available observations of every unit.
 - `weightsname`: a column name; weights must be constant within unit.
 
@@ -802,30 +802,36 @@ Cluster at the **level of treatment assignment**, not the level of observation. 
 
 | Estimator | Argument | Example | Notes |
 |-----------|----------|---------|-------|
-| CS (`did`) | `clustervars` | `att_gt(..., clustervars = "state")` | One column name. Needs `bstrap = TRUE` in `did` 2.3.0; with `bstrap = FALSE` clustering is ignored (warning). |
+| CS (`did`) | `clustervars` | `att_gt(..., clustervars = "state")` | One column name. `did` 2.5.0 and later cluster with or without the bootstrap; earlier versions need `bstrap = TRUE` and otherwise ignore it (warning). |
 | SA (`fixest`) | `cluster` | `feols(..., cluster = ~state)` | Formula; `~state + year` gives two-way clustering. |
 | BJS (`didimputation`) | `cluster_var` | `did_imputation(..., cluster_var = "state")` | Defaults to `idname`. |
 | Gardner (`did2s`) | `cluster_var` | `did2s(..., cluster_var = "state")` | Required argument. |
 | `staggered` | — | — | Design-based standard errors; no clustering argument. |
 
-**CS covariance for Steps 4-5.** `aggte()` returns standard errors but no covariance matrix. Build it from the influence function. When clustering above the unit, follow `did`'s clustered bootstrap: average the influence function within each cluster and divide by G², the squared number of clusters. `cs_out$DIDparams$cluster_vector` holds one cluster per unit, in the row order of the influence function:
+**CS covariance for Steps 4-5.** `aggte()` returns standard errors but no covariance matrix. Build it from the influence function. When clustering above the unit, combine the influence function within clusters as the installed `did` does. `did` 2.5.0 and later sum it within each cluster and divide by n², the squared number of units: the standard cluster-robust form, used both by the bootstrap and by the analytical standard errors. Earlier versions average it within each cluster and divide by G², the squared number of clusters, and cluster only with the bootstrap. The two rules agree when every cluster has the same number of units. `cs_out$DIDparams$cluster_vector` holds one cluster per unit, in the row order of the influence function:
 
 ```r
+did_sums <- utils::packageVersion("did") >= "2.5.0"
+
 cs_event_vcov <- function(cs_es, cluster = NULL) {
   inf <- cs_es$inf.function$dynamic.inf.func.e   # one row per unit
-  if (is.null(cluster)) return(crossprod(inf) / nrow(inf)^2)
-  means <- rowsum(inf, cluster) / as.vector(rowsum(rep(1, nrow(inf)), cluster))
-  crossprod(means) / nrow(means)^2               # G = nrow(means)
+  n <- nrow(inf)
+  if (is.null(cluster)) return(crossprod(inf) / n^2)
+  sums <- rowsum(inf, cluster)
+  if (did_sums) return(crossprod(sums) / n^2)    # did >= 2.5.0
+  means <- sums / as.vector(rowsum(rep(1, n), cluster))
+  crossprod(means) / nrow(means)^2               # older did: G = nrow(means)
 }
 
-# Cluster only if att_gt() ran with a coarser clustervars and bstrap = TRUE;
-# with bstrap = FALSE, did ignored the cluster variable
+# Cluster if att_gt() ran with a coarser clustervars; older did honours it
+# only with bstrap = TRUE
 cl <- cs_out$DIDparams$cluster_vector
-use_cluster <- isTRUE(cs_out$DIDparams$bstrap) && length(unique(cl)) < length(cl)
+use_cluster <- length(unique(cl)) < length(cl) &&
+  (did_sums || isTRUE(cs_out$DIDparams$bstrap))
 V <- cs_event_vcov(cs_es, cluster = if (use_cluster) cl)
 ```
 
-With 20 clusters of 1 to 258 counties on `mpdta`, these standard errors were within about 7% of `did`'s clustered bootstrap standard errors (20,000 draws); summing instead of averaging within clusters gave 47-80% of them. With `bstrap = FALSE`, `did` ignores a cluster variable coarser than the unit (with a warning), so the unit-level covariance is the right one; the MCP then reports `vcov_source = "influence_function_unit_level"`.
+On `mpdta` clustered by state (`countyreal %/% 1000`: 29 states of 3 to 46 counties), these standard errors equalled `did` 2.5.1's analytical clustered standard errors (`bstrap = FALSE`) and came within about 10% of its clustered bootstrap standard errors (20,000 draws; bootstrap standard errors vary with the seed). Under `did` 2.3.0, cluster means came within about 20% of its bootstrap standard errors, while cluster sums gave as little as half of them. With older `did` and `bstrap = FALSE`, the cluster variable is ignored (with a warning), so the unit-level covariance is the right one; the MCP then reports `vcov_source = "influence_function_unit_level"`.
 
 ### Few-Cluster Problem
 

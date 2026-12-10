@@ -65,15 +65,29 @@ drop_missing_se_rows <- function(tVec, betahat, se, context) {
 # aggte() exposes no covariance matrix, so build it from the influence
 # function: V = crossprod(IF) / n^2, where IF is the n_units x n_event_times
 # matrix `dynamic.inf.func.e`. When the clustering variable is coarser than the
-# unit, IF rows are summed within each cluster first. Under a universal base
-# period the reference period (e = -1 - anticipation) has an identically zero
-# influence function and is excluded from betahat/sigma/tVec, which is what
-# pretrends and HonestDiD expect. No bootstrap is run here (bstrap = FALSE), so
-# extraction is deterministic and does not consume RNG state.
+# unit, IF rows are combined within each cluster first, as the installed did
+# does (see did_cluster_rule()). Under a universal base period the reference
+# period (e = -1 - anticipation) has an identically zero influence function and
+# is excluded from betahat/sigma/tVec, which is what pretrends and HonestDiD
+# expect. No bootstrap is run here (bstrap = FALSE), so extraction is
+# deterministic and does not consume RNG state.
 
-# Clustering follows did::mboot: IF rows are averaged within each cluster and
-# V = crossprod(cluster means) / G^2 (G = number of clusters).
-cs_if_covariance <- function(inf_func, cluster_vector = NULL) {
+# How the installed did clusters the influence function. did 2.5.0 and later
+# sum it within clusters, V = crossprod(sums) / n^2 (the standard
+# cluster-robust form, Callaway and Sant'Anna 2021, Remark 10), both in the
+# multiplier bootstrap and in the analytical standard errors used when
+# bstrap = FALSE. Earlier versions cluster only with the bootstrap and average
+# the influence function within clusters, V = crossprod(means) / G^2. The two
+# agree when every cluster has the same number of units.
+DID_CLUSTER_SUMS_VERSION <- "2.5.0"
+did_cluster_rule <- function() {
+  if (utils::packageVersion("did") >= DID_CLUSTER_SUMS_VERSION) "sums" else "means"
+}
+
+cs_if_covariance <- function(inf_func, cluster_vector = NULL, rule = did_cluster_rule()) {
+  if (!(is.character(rule) && length(rule) == 1L && rule %in% c("sums", "means"))) {
+    stop("cs_if_covariance: rule must be \"sums\" or \"means\".", call. = FALSE)
+  }
   n_units <- nrow(inf_func)
   use_cluster <- !is.null(cluster_vector) && length(cluster_vector) == n_units &&
     length(unique(cluster_vector)) < n_units
@@ -81,20 +95,56 @@ cs_if_covariance <- function(inf_func, cluster_vector = NULL) {
     return(list(V = crossprod(inf_func) / n_units^2, source = "influence_function"))
   }
   sums <- rowsum(inf_func, group = cluster_vector, reorder = TRUE)
-  n_c <- as.numeric(table(factor(cluster_vector, levels = rownames(sums))))
-  means <- sums / n_c
-  list(V = crossprod(means) / nrow(means)^2, source = "influence_function_clustered")
+  V <- if (identical(rule, "sums")) {
+    crossprod(sums) / n_units^2
+  } else {
+    means <- sums / as.vector(rowsum(rep(1, n_units), group = cluster_vector, reorder = TRUE))
+    crossprod(means) / nrow(means)^2
+  }
+  list(V = V, source = "influence_function_clustered")
 }
 
-# did honours a non-unit cluster variable only with the multiplier bootstrap.
-# Returns the cluster vector to use (NULL = unit level) and whether a cluster
-# variable was requested but ignored.
-cs_cluster_info <- function(mp) {
-  cv <- mp$DIDparams$cluster_vector
-  requested <- !is.null(cv) && length(cv) > 0 && length(unique(cv)) < length(cv)
-  applied <- requested && isTRUE(mp$DIDparams$bstrap)
-  list(cluster_vector = if (applied) cv else NULL,
-       requested = requested, applied = applied)
+# Whether the installed did clustered this estimate above the unit. did 2.5.0
+# and later honour a coarser cluster variable with or without the bootstrap;
+# earlier versions only with it. A cluster variable that is one-to-one with the
+# units is unit-level clustering. `n_rows`, when given, is the number of
+# influence-function rows the cluster vector must align with. Returns the
+# cluster vector to use (NULL = unit level), whether a coarser cluster variable
+# was requested and applied, the rule, and whether the bootstrap ran.
+cs_cluster_info <- function(mp, n_rows = NULL) {
+  dp <- mp$DIDparams
+  cv <- dp$cluster_vector
+  extra_vars <- setdiff(as.character(dp$clustervars), c(as.character(dp$idname), ""))
+  aligned <- !is.null(cv) && length(cv) > 0 && (is.null(n_rows) || length(cv) == n_rows)
+  coarser <- aligned && length(unique(cv)) < length(cv)
+  requested <- coarser || (length(extra_vars) > 0 && !aligned)
+  rule <- did_cluster_rule()
+  applied <- coarser && (identical(rule, "sums") || isTRUE(dp$bstrap))
+  list(cluster_vector = if (applied) cv else NULL, requested = requested,
+       applied = applied, rule = rule, bstrap = isTRUE(dp$bstrap))
+}
+
+# Reliability note for CS clustering, or NULL when there is nothing to say.
+cs_cluster_note <- function(info) {
+  version <- as.character(utils::packageVersion("did"))
+  if (info$requested && !info$applied) {
+    if (identical(info$rule, "means") && !isTRUE(info$bstrap)) {
+      return(sprintf(paste(
+        "clustered standard errors were requested but ignored: did %s clusters only with the",
+        "multiplier bootstrap. Re-run with bstrap = true, or update did to %s or later."),
+        version, DID_CLUSTER_SUMS_VERSION))
+    }
+    return(paste("clustered standard errors were requested, but the cluster variable could not",
+                 "be aligned with the units, so the event-study covariance used in Steps 4 and 5",
+                 "is unit level."))
+  }
+  if (info$applied && identical(info$rule, "means")) {
+    return(sprintf(paste(
+      "did %s averages the influence function within clusters in its clustered bootstrap;",
+      "did %s and later sum it, the standard cluster-robust form. The two differ when",
+      "cluster sizes are unequal, so update did."), version, DID_CLUSTER_SUMS_VERSION))
+  }
+  NULL
 }
 
 extract_event_study.MP <- function(obj, ...) {
@@ -123,8 +173,8 @@ extract_event_study.MP <- function(obj, ...) {
     ), ref_meta))
   }
 
-  cl_info <- cs_cluster_info(obj)
-  cov_info <- cs_if_covariance(inf_func, cl_info$cluster_vector)
+  cl_info <- cs_cluster_info(obj, n_rows = nrow(inf_func))
+  cov_info <- cs_if_covariance(inf_func, cl_info$cluster_vector, cl_info$rule)
   if (cl_info$requested && !cl_info$applied) {
     cov_info$source <- "influence_function_unit_level"
   }

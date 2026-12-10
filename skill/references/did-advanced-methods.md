@@ -44,8 +44,9 @@ Each package has a quick start and notes under `packages/` (see the
 - `staggered` (a P0 estimator) must fix its CRAN check issues before 2027-01-09
   or it will be archived. Keep `did` and `didimputation` comparisons ready; if it
   is archived, install it from GitHub (`jonathandroth/staggered`) and record the commit.
-- Updates worth taking after validation: `did` 2.5.x reports clustered standard
-  errors without the bootstrap (`clustervars` with `bstrap = FALSE`); `fixest`
+- `did` 2.5.0 and later report clustered standard errors without the bootstrap
+  (`clustervars` with `bstrap = FALSE`) and sum the influence function within
+  clusters; the MCP and the step guides follow the installed version. `fixest`
   users should skip 0.14.0-0.14.1, whose `vcov()` does not return a plain matrix
   (fixed in 0.14.2).
 

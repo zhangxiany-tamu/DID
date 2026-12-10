@@ -20,8 +20,43 @@ cs_window_args <- function(params) {
   args
 }
 
-cs_vcov_source <- function(mp) {
-  info <- cs_cluster_info(mp)
+# Why did::att_gt left cohorts out. It drops cohorts first treated within the
+# anticipation window after the first period, which have no untreated,
+# unanticipated period (did >= 2.5.0 also drops their units); it treats cohorts
+# first treated after the last period as never treated; other cohorts it leaves
+# out are usually single-unit cohorts.
+cs_dropped_cohort_notes <- function(dropped, first_period, last_period, anticipation) {
+  if (length(dropped) == 0) return(character())
+  g <- suppressWarnings(as.numeric(dropped))
+  known <- !is.na(g) & is.finite(first_period) & is.finite(last_period)
+  early <- known & g <= first_period + anticipation
+  late <- known & !early & g > last_period
+  notes <- character()
+  if (any(early)) {
+    cohorts <- paste(dropped[early], collapse = ", ")
+    notes <- c(notes, if (anticipation > 0) {
+      sprintf(paste("did::att_gt dropped cohort(s) %s: first treated by period %s, inside the",
+                    "%d-period anticipation window after the first period, so no untreated,",
+                    "unanticipated period is observed."),
+              cohorts, format(first_period + anticipation), anticipation)
+    } else {
+      sprintf(paste("did::att_gt dropped cohort(s) %s: first treated at or before the first",
+                    "period, so no untreated period is observed."), cohorts)
+    })
+  }
+  if (any(late)) {
+    notes <- c(notes, sprintf(paste("did::att_gt used cohort(s) %s as never treated: first",
+                                    "treated after the last period (%s)."),
+                              paste(dropped[late], collapse = ", "), format(last_period)))
+  }
+  if (any(!early & !late)) {
+    notes <- c(notes, sprintf("did::att_gt silently dropped cohort(s): %s (likely single-unit cohorts).",
+                              paste(dropped[!early & !late], collapse = ", ")))
+  }
+  notes
+}
+
+cs_vcov_source <- function(info) {
   if (info$applied) "influence_function_clustered"
   else if (info$requested) "influence_function_unit_level"
   else "influence_function"
@@ -130,24 +165,19 @@ est_cs <- function(df, schema, params, handle_id) {
 
   n_cohorts <- length(cohort_sizes)
 
-  # Which cohorts did did::att_gt actually USE? Anything missing was silently
-  # dropped (usually a single-unit cohort).
+  # Which cohorts did did::att_gt actually USE? Anything missing was dropped
+  # (see cs_dropped_cohort_notes for why).
   used_cohorts <- as.character(sort(unique(mp$group)))
   dropped_cohorts <- setdiff(names(cohort_sizes), used_cohorts)
 
   small_cohorts <- flag_small_cohorts(cohort_sizes, threshold = 2L)
 
-  reliability_notes <- character()
-  # CS-specific: cluster_var was accepted but silently dropped when bstrap=FALSE.
-  if (!isTRUE(bstrap)) {
-    reliability_notes <- c(reliability_notes,
-      "clustered standard errors were requested but ignored — did::att_gt requires bstrap=TRUE for clustering. Re-run with bstrap=true.")
-  }
-  if (length(dropped_cohorts) > 0) {
-    reliability_notes <- c(reliability_notes,
-      sprintf("did::att_gt silently dropped cohort(s): %s (likely single-unit cohorts).",
-              paste(dropped_cohorts, collapse = ", ")))
-  }
+  # Whether did clustered above the unit depends on its version (cs_cluster_info).
+  cluster_info <- cs_cluster_info(mp, n_rows = NROW(mp$inffunc))
+  reliability_notes <- as.character(cs_cluster_note(cluster_info))
+  periods <- suppressWarnings(range(as.numeric(df[[time_var]]), na.rm = TRUE))
+  reliability_notes <- c(reliability_notes, cs_dropped_cohort_notes(
+    dropped_cohorts, first_period = periods[1], last_period = periods[2], anticipation))
   if (length(small_cohorts) > 0) {
     reliability_notes <- c(reliability_notes,
       sprintf("Small cohort(s) (< 2 units) present: %s — estimates for these cohorts are unreliable.",
@@ -163,12 +193,13 @@ est_cs <- function(df, schema, params, handle_id) {
     cohort_sizes        = cohort_sizes,
     small_cohorts       = small_cohorts,
     dropped_cohorts     = as.list(dropped_cohorts),
-    clustering_applied  = isTRUE(bstrap) && !is.null(cluster_var) && nzchar(cluster_var),
+    # FALSE only when a coarser cluster variable was requested but not applied.
+    clustering_applied  = cluster_info$applied || !cluster_info$requested,
     base_period         = base_period,
     reference_period    = if (length(reference_e) > 0) reference_e else NA_integer_,
     seed_used           = seed,
     ci_type             = ci_type,
-    vcov_source         = cs_vcov_source(mp),
+    vcov_source         = cs_vcov_source(cluster_info),
     covariate_treatment = covariate_treatment(
       if (length(params$xformla_vars) > 0) "doubly_robust_xformla" else "none",
       note = if (length(params$xformla_vars) > 0)

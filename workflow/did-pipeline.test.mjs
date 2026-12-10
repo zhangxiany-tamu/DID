@@ -150,7 +150,8 @@ for (const scenario of scenarios) {
       for (const draft of drafts) assert.doesNotMatch(draft.prompt, /paper\.md/);
       const csEstimate = calls.find(call => call.label === 'estimate:cs');
       assert.match(csEstimate.prompt, /first treated at or before the\s+first sample period/);
-      assert.match(csEstimate.prompt, /G\^2/);
+      assert.match(csEstimate.prompt, /did >= 2\.5\.0[^.]*crossprod\(S\)\/n\^2/);
+      assert.match(csEstimate.prompt, /older did[^.]*crossprod\(M\)\/G\^2/);
       assert.match(csEstimate.prompt, /-1 - anticipation/);
     }
     const implementation = JSON.parse(writes.get('implementation.json'));

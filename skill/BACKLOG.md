@@ -78,21 +78,25 @@ P1 additions with 2-file doc sets: `fect`, `DIDHAD`, `contdid` (0.1.3 or later
 for correct standard errors), and `triplediff`. Their quick-start examples ran
 locally; none is in the defended audit path.
 
-Releases available on CRAN but not validated here:
+Releases available on CRAN. CI installs the latest CRAN releases for the R
+estimator and inference contracts. On 2026-12-09 those contracts and the MCP
+smoke tests passed on the releases marked "pass", also run locally from a
+scratch library. The real-data audits have not run on any of them:
 
-| Package | Local | CRAN | Note |
-|---|---|---|---|
-| `did` | 2.3.0 | 2.5.1 | Clustered SEs without the bootstrap (`clustervars` with `bstrap = FALSE`); the MCP message in `mcp/r/step3_estimators.R` that clustering requires `bstrap = TRUE` becomes stale after upgrading. |
-| `fixest` | 0.13.2 | 0.14.2 | Skip 0.14.0-0.14.1, whose `vcov()` does not return a plain matrix. |
-| `HonestDiD` | 0.2.6 | 0.2.8 | Needs `CVXR` 1.8 or later (local 1.0.15). |
-| `DRDID` | 1.2.3 | 1.4.1 | 1.4.0 requires verified IPT solutions, removes `ps.flag = 2`, and changes some standard errors. |
-| `did2s` | 1.2.0 | 1.2.1 | |
-| `didimputation` | 0.5.0 | 0.5.1 | |
-| `DIDmultiplegtDYN` | 2.3.0 | 2.4.1 | |
-| `DIDmultiplegt` | 2.0.0 | 2.1.0 | Still a dispatcher. |
-| `fect` | 2.1.0 | 2.4.5 | |
-| `gsynth` | 1.3.1 | 1.4.0 | |
-| `etwfe` | 0.6.0 | 0.6.2 | |
+| Package | Local | CRAN | Contracts | Note |
+|---|---|---|---|---|
+| `did` | 2.3.0 | 2.5.1 | pass | 2.5.0 clusters without the bootstrap (`clustervars` with `bstrap = FALSE`) and sums the influence function within clusters. Since 2.1.1 the MCP and the guides follow the installed version. |
+| `fixest` | 0.13.2 | 0.14.2 | pass | Skip 0.14.0-0.14.1, whose `vcov()` does not return a plain matrix. |
+| `HonestDiD` | 0.2.6 | 0.2.8 | pass | Needs `CVXR` 1.8 or later (local 1.0.15). |
+| `DRDID` | 1.2.3 | 1.4.1 | pass | 1.4.0 requires verified IPT solutions, removes `ps.flag = 2`, and changes some standard errors. |
+| `TwoWayFEWeights` | 2.0.4 | 2.1.0 | pass | |
+| `did2s` | 1.2.0 | 1.2.1 | pass | |
+| `didimputation` | 0.5.0 | 0.5.1 | pass | |
+| `DIDmultiplegtDYN` | 2.3.0 | 2.4.1 | not covered | |
+| `DIDmultiplegt` | 2.0.0 | 2.1.0 | not covered | Still a dispatcher. |
+| `fect` | 2.1.0 | 2.4.5 | not covered | |
+| `gsynth` | 1.3.1 | 1.4.0 | not covered | |
+| `etwfe` | 0.6.0 | 0.6.2 | not covered | |
 
 Upgrade one package at a time, rerun the affected audits, then update
 `references/package-versions.md`.

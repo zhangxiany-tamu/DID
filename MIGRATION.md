@@ -5,6 +5,7 @@ The repo formerly known as `DID-skills` (flat-layout, v1) is now `DID` (monorepo
 ## Contents
 
 - [Layout evolution](#layout-evolution)
+- [Upgrading to 2.1.1](#upgrading-to-211)
 - [Upgrading to 2.1.0](#upgrading-to-210)
 - [If you cloned directly into `.claude/skills/did-analysis/`](#if-you-cloned-directly-into-claudeskillsdid-analysis)
 - [If you used `git subtree`](#if-you-used-git-subtree)
@@ -21,6 +22,27 @@ The repo formerly known as `DID-skills` (flat-layout, v1) is now `DID` (monorepo
 | `v2.1.0` | Monorepo + Claude Code plugin | Skill, full `did-mcp` server (16 tools), `did-pipeline` workflow, plugin and marketplace manifests. |
 
 Skill content between `skill-v1.1.0-flat` and `v2.0.0` was relocated, not modified. After `v2.0.0` the skill's `references/` guides received targeted fixes (notably `print(panelview(...))` and the Sun-Abraham label parser) alongside the MCP build-out.
+
+## Upgrading to 2.1.1
+
+**Clustered Callaway–Sant'Anna covariance follows the installed `did`.** `did` 2.5.0
+changed clustering. It sums the influence function within clusters, the standard
+cluster-robust form, and clusters with or without the bootstrap. 2.1.0 still used the rule
+of `did` 2.3.0, which averages the influence function within clusters and clusters only
+with the bootstrap. So with `did` 2.5.0 or later and a cluster variable coarser than the
+unit, the covariance from `did_extract_event_study` differed from the standard errors `did`
+reported. That covariance feeds the power analysis and HonestDiD. On `mpdta` clustered by
+state, 2.1.0's standard errors were 0.99 to 1.72 times the cluster-robust ones of `did`
+2.5.1 when the bootstrap was on (2.1.0 averaged within clusters), and 0.63 to 1.88 times
+when it was off (2.1.0 ignored the clusters). Re-run such analyses. With older `did` the
+results do not change, and the estimate now carries a note recommending the update.
+
+In the metadata of `did_estimate` with `estimator = "cs"`, `clustering_applied` is now
+`false` only when a requested coarser cluster variable was not applied; unit-level runs
+report `true`, not `false` as in 2.1.0 with the bootstrap off. `reliability_notes` now
+explains the cohorts that `did` leaves out: those first treated within the anticipation
+window, which it drops, and those first treated after the last period, which it uses as
+never treated.
 
 ## Upgrading to 2.1.0
 
