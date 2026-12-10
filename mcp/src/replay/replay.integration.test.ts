@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { recordCalls } from "../engine/callRecorder.js";
 import { createSessionStore } from "../engine/session.js";
 import { WorkerPool } from "../engine/workerPool.js";
-import { R_PATH, SKIP_R_TESTS, type ScratchDir, scratchDir } from "../test-support/rHarness.js";
+import { R_PATH, SKIP_R_TESTS, type ScratchDir, missingRPackages, scratchDir } from "../test-support/rHarness.js";
 import { DID_TOOLS } from "../tools/index.js";
 import { createToolRegistry } from "../tools/registry.js";
 
@@ -89,7 +89,15 @@ function maxRelativeDifference(a: unknown, b: unknown): number {
   return 0;
 }
 
-describe.skipIf(SKIP_R_TESTS)("did_export_replay with real R", () => {
+// The session estimates with did, runs the power analysis with pretrends and
+// bounds with HonestDiD. CI's Node jobs install only jsonlite, so the suite
+// skips there and says why; it runs wherever these packages are installed.
+const MISSING_PACKAGES = missingRPackages(["did", "HonestDiD", "pretrends"]);
+const SUITE_NAME = MISSING_PACKAGES.length === 0
+  ? "did_export_replay with real R"
+  : `did_export_replay with real R (skipped: R cannot load ${MISSING_PACKAGES.join(", ")})`;
+
+describe.skipIf(SKIP_R_TESTS || MISSING_PACKAGES.length > 0)(SUITE_NAME, () => {
   let scratch: ScratchDir;
   let csv: string;
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -77,8 +77,14 @@ test('the README lists exactly the registered tools, with the right count', () =
   assert.deepEqual([...listed].sort(), [...TOOLS].sort(), 'README.md tool list differs from DID_TOOLS');
 });
 
-test('SKILL.md, the MCP README and the skill maintainer notes document every registered tool', () => {
-  for (const doc of ['skill/SKILL.md', 'mcp/README.md', 'skill/CLAUDE.md']) {
+// .gitignore keeps every CLAUDE.md out of git, so a maintainer's local notes in
+// skill/CLAUDE.md are checked only where they exist; a fresh clone has none.
+const TOOL_MAP_DOCS = ['skill/SKILL.md', 'skill/METHOD_MATRIX.md', 'mcp/README.md'];
+const LOCAL_NOTES = 'skill/CLAUDE.md';
+
+test('SKILL.md, the method matrix, the MCP README and any local skill notes document every registered tool', () => {
+  const docs = [...TOOL_MAP_DOCS, ...(existsSync(join(ROOT, LOCAL_NOTES)) ? [LOCAL_NOTES] : [])];
+  for (const doc of docs) {
     const text = read(doc);
     const missing = TOOLS.filter((name) => !toolPattern(name).test(text));
     assert.deepEqual(missing, [], `${doc} does not mention: ${missing.join(', ')}`);
