@@ -31,7 +31,7 @@ export const CS_BASE_PERIOD = z
     "CS only. 'universal' (default) normalizes every pre-period estimate against e=-1, as HonestDiD and pretrends require; 'varying' reports period-to-period pre-period changes.",
   );
 
-/** RNG seed for bootstrap inference, shared by did_estimate and did_compare_estimators. */
+/** RNG seed for random draws (bootstrap, randomized integrals), shared by the tools that make them. */
 export const RNG_SEED = z
   .int()
   .min(-R_INT_MAX)

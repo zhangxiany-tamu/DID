@@ -48,10 +48,13 @@ dispatch_honest_sensitivity <- function(id, params) {
       original           = out$original,
       target             = out$target,
       target_label       = out$target_label,
+      target_estimate    = out$target_estimate,
+      target_se          = out$target_se,
       l_vec              = as.list(as.numeric(out$l_vec)),
       significant_original = out$significant_original,
       breakdown_M        = as.numeric(out$breakdown_M),
       breakdown_censored = out$breakdown_censored,
+      notes              = out$notes,
       breakdown_refinement = if (is.null(out$breakdown_refinement)) NULL else
         lapply(seq_len(nrow(out$breakdown_refinement)),
                function(i) as.list(out$breakdown_refinement[i, ]))
@@ -65,11 +68,14 @@ dispatch_honest_sensitivity <- function(id, params) {
       significant_original = out$significant_original,
       target        = out$target,
       target_label  = out$target_label,
+      target_estimate = out$target_estimate,
+      target_se     = out$target_se,
       l_vec         = out$l_vec,
       method        = out$method,
       m_col         = out$m_col,
       n_pre         = out$ps$n_pre,
-      n_post        = out$ps$n_post
+      n_post        = out$ps$n_post,
+      notes         = out$notes
     )
     class(stored) <- c("honest_did_result", "list")
     store_object(handle_id, stored)
@@ -126,6 +132,8 @@ dispatch_power_analysis <- function(id, params) {
       reference_period    = out$reference_period,
       tVec                = as.list(as.integer(out$tVec)),
       detectable_slopes   = out$detectable_slopes,
+      target              = out$target,
+      notes               = out$notes,
       pretrends           = pretrends_payload
     )
 
@@ -133,7 +141,9 @@ dispatch_power_analysis <- function(id, params) {
       detectable_slopes = out$detectable_slopes,
       pretrends         = out$pretrends,
       reference_period  = out$reference_period,
-      tVec              = out$tVec
+      tVec              = out$tVec,
+      target            = out$target,
+      notes             = out$notes
     )
     class(stored) <- c("power_result", "list")
     store_object(handle_id, stored)

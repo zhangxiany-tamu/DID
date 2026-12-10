@@ -1,0 +1,27 @@
+{
+  "uniqueness": {
+    "ok": true
+  },
+  "timing": {
+    "ok": true
+  },
+  "balance": {
+    "is_balanced": true,
+    "n_units": 500,
+    "n_periods": 5,
+    "fully_observed": 500
+  },
+  "sentinels": {
+    "ok": true,
+    "out_of_range": []
+  },
+  "already_treated": {
+    "ok": true,
+    "unit_ids": []
+  },
+  "future_treatment": {
+    "ok": true,
+    "unit_ids": []
+  },
+  "overall_ok": true
+}

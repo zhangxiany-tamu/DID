@@ -1,0 +1,37 @@
+{
+  "kind": "did-mcp-replay",
+  "did_mcp_version": "2.2.0",
+  "steps": 13,
+  "include_data": true,
+  "inputs": [
+    {
+      "file": "mpdta.csv",
+      "size_bytes": 132325,
+      "sha256": "74f3a353e323d4d7fe5e95a4e8429517da16adad1edee9ed693138ac4ee64970"
+    }
+  ],
+  "r_files": [
+    "R/bridge.R",
+    "R/object_store.R",
+    "R/package_provenance.R",
+    "R/replay_runner.R",
+    "R/step1_checks.R",
+    "R/step1_load_panel.R",
+    "R/step1_plots.R",
+    "R/step1_profile.R",
+    "R/step1_recode.R",
+    "R/step2_dispatch.R",
+    "R/step2_twfe.R",
+    "R/step3_common.R",
+    "R/step3_dispatch.R",
+    "R/step3_estimators.R",
+    "R/step3_extractors.R",
+    "R/step3_robustness.R",
+    "R/step45_dispatch.R",
+    "R/step4_power.R",
+    "R/step5_sensitivity.R",
+    "R/step6_drdid.R",
+    "R/step6_plot.R",
+    "R/step6_report.R"
+  ]
+}

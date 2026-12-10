@@ -127,6 +127,7 @@ dispatch_plot <- function(id, params) {
       path       = path,
       kind       = source_kind,
       source     = source_id,
+      title      = title,
       created_at = Sys.time()
     )
     class(plot_info) <- c("plot_file", "list")

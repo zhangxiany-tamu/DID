@@ -1,5 +1,6 @@
 # ## Contents
 # - [Design profile](#design-profile)
+# - [Assignment level](#assignment-level)
 # - [Dispatch handler](#dispatch-handler)
 #
 # ============================================================================
@@ -188,6 +189,45 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
   ))
 }
 
+# ## Assignment level
+# Columns that could be the level at which treatment was assigned: constant
+# within each unit, coarser than the unit (at least two units per group on
+# average), with one treatment timing per group, and with more groups than
+# distinct timings (so the column is not a recoding of the timing itself).
+# Standard errors should cluster at the assignment level (Abadie, Athey,
+# Imbens and Wooldridge 2023). Finest grouping first.
+assignment_levels <- function(data, id_var, time_var, treat_timing_var, exclude = character()) {
+  first <- !duplicated(data[[id_var]])
+  n_units <- sum(first)
+  never <- never_treated_rows(data, treat_timing_var)
+  timing <- ifelse(never, "never", as.character(data[[treat_timing_var]]))
+  n_timings <- length(unique(timing[first]))
+  skip <- c(id_var, time_var, treat_timing_var, exclude)
+  per_column <- function(var) {
+    groups <- as.character(data[[var]])
+    if (anyNA(groups)) return(NULL)
+    within_unit <- tapply(groups, data[[id_var]], function(x) length(unique(x)) == 1L)
+    if (!all(within_unit)) return(NULL)
+    n_groups <- length(unique(groups[first]))
+    if (n_groups < 2L || n_groups > n_units / 2 || n_groups <= n_timings) return(NULL)
+    nests <- tapply(timing[first], groups[first], function(x) length(unique(x)) == 1L)
+    if (!all(nests)) return(NULL)
+    list(var = var, n_groups = n_groups,
+         n_treated_groups = length(unique(groups[first][timing[first] != "never"])))
+  }
+  found <- Filter(Negate(is.null), lapply(setdiff(names(data), skip), per_column))
+  found[order(-vapply(found, function(x) x$n_groups, numeric(1)))]
+}
+
+assignment_level_note <- function(levels) {
+  if (length(levels) == 0) return(NULL)
+  top <- levels[[1]]
+  sprintf(paste0(
+    "Treatment timing is constant within %s (%d groups, %d treated). If treatment was assigned ",
+    "by %s, cluster by it (cluster_var = \"%s\"); clustering by unit would understate uncertainty."),
+    top$var, top$n_groups, top$n_treated_groups, top$var, top$var)
+}
+
 # ---- Dispatch handler -------------------------------------------------------
 
 # ## Dispatch handler
@@ -228,8 +268,13 @@ dispatch_profile_design <- function(id, params) {
       never_treated     = prof$never_treated,
       has_never_treated = isTRUE(prof$never_treated > 0),
       has_comparison_group = isTRUE(prof$has_comparison_group),
-      cohort_dates      = as.list(cohort_dates)
+      cohort_dates      = as.list(cohort_dates),
+      assignment_levels = assignment_levels(df, id_var, time_var, treat_timing_var,
+                                            exclude = c(treat_var, params$outcome_var)),
+      assignment_note   = NULL
     )
+    result$assignment_note <- assignment_level_note(result$assignment_levels)
+    prof$assignment_levels <- result$assignment_levels
 
     # Store under handle for downstream tools (and persistence)
     store_object(handle_id, prof)

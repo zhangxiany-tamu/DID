@@ -10,6 +10,7 @@ import {
   type HandleType,
   type RuntimeType,
   type RpcObjectCreated,
+  type RecordedCall,
   type RpcResponse,
   createSessionState,
   getPersistenceClass,
@@ -150,4 +151,18 @@ export function markHandlesLost(
     ...prev,
     handles: new Map([...prev.handles].filter(([id]) => !lost.has(id))),
   }));
+}
+
+/** Appends a call to the replay log; `seq` is assigned here, in arrival order. */
+export function appendRecordedCall(
+  store: SessionStore,
+  draft: Omit<RecordedCall, "seq">,
+): RecordedCall {
+  const recorded: RecordedCall = { ...draft, seq: store.getState().calls.length + 1 };
+  store.setState((prev) => ({ ...prev, calls: [...prev.calls, recorded] }));
+  return recorded;
+}
+
+export function getRecordedCalls(store: SessionStore): readonly RecordedCall[] {
+  return store.getState().calls;
 }

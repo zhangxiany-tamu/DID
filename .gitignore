@@ -67,3 +67,7 @@ analyses/
 *.Rcheck/
 *.tar.gz
 *.rda
+
+# Files a replay rerun writes inside the committed example replay folders
+docs/examples/*/replay/results/
+docs/examples/*/replay/outputs/

@@ -126,3 +126,12 @@ jobs:
       - name: Inference contracts
         working-directory: mcp/scripts
         run: Rscript --vanilla test-inference-contracts.R
+
+      - name: Robustness grid contracts
+        working-directory: mcp/scripts
+        run: Rscript --vanilla test-robustness-contracts.R
+
+      # Runs R recipes from skill/references/ against the MCP and the packages.
+      - name: Step guide recipes
+        working-directory: mcp/scripts
+        run: Rscript --vanilla test-guide-recipes.R

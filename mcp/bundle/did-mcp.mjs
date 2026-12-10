@@ -97,7 +97,7 @@ var require_code = __commonJS({
     }
     exports._ = _;
     var plus = new _Code("+");
-    function str(strs, ...args) {
+    function str2(strs, ...args) {
       const expr = [safeStringify(strs[0])];
       let i = 0;
       while (i < args.length) {
@@ -108,7 +108,7 @@ var require_code = __commonJS({
       optimize(expr);
       return new _Code(expr);
     }
-    exports.str = str;
+    exports.str = str2;
     function addCodeArg(code, arg) {
       if (arg instanceof _Code)
         code.push(...arg._items);
@@ -151,7 +151,7 @@ var require_code = __commonJS({
       return;
     }
     function strConcat(c1, c2) {
-      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str`${c1}${c2}`;
+      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str2`${c1}${c2}`;
     }
     exports.strConcat = strConcat;
     function interpolate(x) {
@@ -1113,22 +1113,22 @@ var require_util = __commonJS({
       return (0, codegen_1._)`${topSchemaRef}${schemaPath}${(0, codegen_1.getProperty)(keyword)}`;
     }
     exports.schemaRefOrVal = schemaRefOrVal;
-    function unescapeFragment(str) {
-      return unescapeJsonPointer(decodeURIComponent(str));
+    function unescapeFragment(str2) {
+      return unescapeJsonPointer(decodeURIComponent(str2));
     }
     exports.unescapeFragment = unescapeFragment;
-    function escapeFragment(str) {
-      return encodeURIComponent(escapeJsonPointer(str));
+    function escapeFragment(str2) {
+      return encodeURIComponent(escapeJsonPointer(str2));
     }
     exports.escapeFragment = escapeFragment;
-    function escapeJsonPointer(str) {
-      if (typeof str == "number")
-        return `${str}`;
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPointer(str2) {
+      if (typeof str2 == "number")
+        return `${str2}`;
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
     exports.escapeJsonPointer = escapeJsonPointer;
-    function unescapeJsonPointer(str) {
-      return str.replace(/~1/g, "/").replace(/~0/g, "~");
+    function unescapeJsonPointer(str2) {
+      return str2.replace(/~1/g, "/").replace(/~0/g, "~");
     }
     exports.unescapeJsonPointer = unescapeJsonPointer;
     function eachItem(xs, f) {
@@ -2153,8 +2153,8 @@ var require_json_schema_traverse = __commonJS({
         post(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
       }
     }
-    function escapeJsonPtr(str) {
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPtr(str2) {
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
   }
 });
@@ -3215,10 +3215,10 @@ var require_utils = __commonJS({
         return { host, isIPV6: false };
       }
     }
-    function findToken(str, token) {
+    function findToken(str2, token) {
       let ind = 0;
-      for (let i = 0; i < str.length; i++) {
-        if (str[i] === token) ind++;
+      for (let i = 0; i < str2.length; i++) {
+        if (str2[i] === token) ind++;
       }
       return ind;
     }
@@ -3871,7 +3871,7 @@ var require_core = __commonJS({
     var util_1 = require_util();
     var $dataRefSchema = require_data();
     var uri_1 = require_uri();
-    var defaultRegExp = (str, flags) => new RegExp(str, flags);
+    var defaultRegExp = (str2, flags) => new RegExp(str2, flags);
     defaultRegExp.code = "new RegExp";
     var META_IGNORE_OPTIONS = ["removeAdditional", "useDefaults", "coerceTypes"];
     var EXT_SCOPE_NAMES = /* @__PURE__ */ new Set([
@@ -4666,16 +4666,16 @@ var require_ucs2length = __commonJS({
   "node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    function ucs2length(str) {
-      const len = str.length;
+    function ucs2length(str2) {
+      const len = str2.length;
       let length = 0;
       let pos = 0;
       let value;
       while (pos < len) {
         length++;
-        value = str.charCodeAt(pos++);
+        value = str2.charCodeAt(pos++);
         if (value >= 55296 && value <= 56319 && pos < len) {
-          value = str.charCodeAt(pos);
+          value = str2.charCodeAt(pos);
           if ((value & 64512) === 56320)
             pos++;
         }
@@ -6558,8 +6558,8 @@ var require_formats = __commonJS({
     }
     var DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
     var DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    function date5(str) {
-      const matches = DATE.exec(str);
+    function date5(str2) {
+      const matches = DATE.exec(str2);
       if (!matches)
         return false;
       const year = +matches[1];
@@ -6578,8 +6578,8 @@ var require_formats = __commonJS({
     }
     var TIME = /^(\d\d):(\d\d):(\d\d(?:\.\d+)?)(z|([+-])(\d\d)(?::?(\d\d))?)?$/i;
     function getTime(strictTimeZone) {
-      return function time3(str) {
-        const matches = TIME.exec(str);
+      return function time3(str2) {
+        const matches = TIME.exec(str2);
         if (!matches)
           return false;
         const hr = +matches[1];
@@ -6625,8 +6625,8 @@ var require_formats = __commonJS({
     var DATE_TIME_SEPARATOR = /t|\s/i;
     function getDateTime(strictTimeZone) {
       const time3 = getTime(strictTimeZone);
-      return function date_time(str) {
-        const dateTime = str.split(DATE_TIME_SEPARATOR);
+      return function date_time(str2) {
+        const dateTime = str2.split(DATE_TIME_SEPARATOR);
         return dateTime.length === 2 && date5(dateTime[0]) && time3(dateTime[1]);
       };
     }
@@ -6651,13 +6651,13 @@ var require_formats = __commonJS({
     }
     var NOT_URI_FRAGMENT = /\/|:/;
     var URI = /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-    function uri(str) {
-      return NOT_URI_FRAGMENT.test(str) && URI.test(str);
+    function uri(str2) {
+      return NOT_URI_FRAGMENT.test(str2) && URI.test(str2);
     }
     var BYTE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/gm;
-    function byte(str) {
+    function byte(str2) {
       BYTE.lastIndex = 0;
-      return BYTE.test(str);
+      return BYTE.test(str2);
     }
     var MIN_INT32 = -(2 ** 31);
     var MAX_INT32 = 2 ** 31 - 1;
@@ -6671,11 +6671,11 @@ var require_formats = __commonJS({
       return true;
     }
     var Z_ANCHOR = /[^\\]\\Z/;
-    function regex(str) {
-      if (Z_ANCHOR.test(str))
+    function regex(str2) {
+      if (Z_ANCHOR.test(str2))
         return false;
       try {
-        new RegExp(str);
+        new RegExp(str2);
         return true;
       } catch (e) {
         return false;
@@ -6803,6 +6803,7 @@ var MINUTE_MS = 6e4;
 var DEFAULT_TOOL_TIMEOUT_MS = 2 * MINUTE_MS;
 var ESTIMATE_TIMEOUT_MS = 10 * MINUTE_MS;
 var LONG_TOOL_TIMEOUT_MS = 15 * MINUTE_MS;
+var ROBUSTNESS_TIMEOUT_MS = 30 * MINUTE_MS;
 var RESTORE_TIMEOUT_MS = 10 * MINUTE_MS;
 var GLOBAL_TIMEOUT_ENV = "DID_MCP_TIMEOUT_MS";
 var RECYCLE_AFTER_CALLS_ENV = "DID_MCP_RECYCLE_AFTER_CALLS";
@@ -7203,15 +7204,15 @@ var makeIssue = (params) => {
       message: issueData.message
     };
   }
-  let errorMessage = "";
+  let errorMessage2 = "";
   const maps = errorMaps.filter((m) => !!m).slice().reverse();
   for (const map2 of maps) {
-    errorMessage = map2(fullIssue, { data, defaultError: errorMessage }).message;
+    errorMessage2 = map2(fullIssue, { data, defaultError: errorMessage2 }).message;
   }
   return {
     ...issueData,
     path: fullPath,
-    message: errorMessage
+    message: errorMessage2
   };
 };
 function addIssueToContext(ctx, issueData) {
@@ -11251,14 +11252,14 @@ function promiseAllObject(promisesObj) {
 }
 function randomString(length = 10) {
   const chars = "abcdefghijklmnopqrstuvwxyz";
-  let str = "";
+  let str2 = "";
   for (let i = 0; i < length; i++) {
-    str += chars[Math.floor(Math.random() * chars.length)];
+    str2 += chars[Math.floor(Math.random() * chars.length)];
   }
-  return str;
+  return str2;
 }
-function esc(str) {
-  return JSON.stringify(str);
+function esc(str2) {
+  return JSON.stringify(str2);
 }
 function slugify(input) {
   return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -11358,8 +11359,8 @@ var getParsedType2 = (data) => {
 };
 var propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
 var primitiveTypes = /* @__PURE__ */ new Set(["string", "number", "bigint", "boolean", "symbol", "undefined"]);
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function escapeRegex(str2) {
+  return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function clone(inst, def, params) {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
@@ -13447,13 +13448,13 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     }
     return propValues;
   });
-  const isObject2 = isObject;
+  const isObject3 = isObject;
   const catchall = def.catchall;
   let value;
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input = payload.value;
-    if (!isObject2(input)) {
+    if (!isObject3(input)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -13551,7 +13552,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     return (payload, ctx) => fn(shape, payload, ctx);
   };
   let fastpass;
-  const isObject2 = isObject;
+  const isObject3 = isObject;
   const jit = !globalConfig.jitless;
   const allowsEval2 = allowsEval;
   const fastEnabled = jit && allowsEval2.value;
@@ -13560,7 +13561,7 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   inst._zod.parse = (payload, ctx) => {
     value ?? (value = _normalized.value);
     const input = payload.value;
-    if (!isObject2(input)) {
+    if (!isObject3(input)) {
       payload.issues.push({
         expected: "object",
         code: "invalid_type",
@@ -26139,8 +26140,8 @@ var Protocol = class {
                   if (queuedMessage.type === "response") {
                     resolver(message);
                   } else {
-                    const errorMessage = message;
-                    const error48 = new McpError(errorMessage.error.code, errorMessage.error.message, errorMessage.error.data);
+                    const errorMessage2 = message;
+                    const error48 = new McpError(errorMessage2.error.code, errorMessage2.error.message, errorMessage2.error.data);
                     resolver(error48);
                   }
                 } else {
@@ -27440,23 +27441,23 @@ var Server = class extends Protocol {
       const wrappedHandler = async (request, extra) => {
         const validatedRequest = safeParse2(CallToolRequestSchema, request);
         if (!validatedRequest.success) {
-          const errorMessage = validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
-          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${errorMessage}`);
+          const errorMessage2 = validatedRequest.error instanceof Error ? validatedRequest.error.message : String(validatedRequest.error);
+          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call request: ${errorMessage2}`);
         }
         const { params } = validatedRequest.data;
         const result = await Promise.resolve(handler(request, extra));
         if (params.task) {
           const taskValidationResult = safeParse2(CreateTaskResultSchema, result);
           if (!taskValidationResult.success) {
-            const errorMessage = taskValidationResult.error instanceof Error ? taskValidationResult.error.message : String(taskValidationResult.error);
-            throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${errorMessage}`);
+            const errorMessage2 = taskValidationResult.error instanceof Error ? taskValidationResult.error.message : String(taskValidationResult.error);
+            throw new McpError(ErrorCode.InvalidParams, `Invalid task creation result: ${errorMessage2}`);
           }
           return taskValidationResult.data;
         }
         const validationResult = safeParse2(CallToolResultSchema, result);
         if (!validationResult.success) {
-          const errorMessage = validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
-          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${errorMessage}`);
+          const errorMessage2 = validationResult.error instanceof Error ? validationResult.error.message : String(validationResult.error);
+          throw new McpError(ErrorCode.InvalidParams, `Invalid tools/call result: ${errorMessage2}`);
         }
         return validationResult.data;
       };
@@ -27831,6 +27832,11 @@ var StdioServerTransport = class {
 // src/server.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 
+// src/engine/callRecorder.ts
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+
 // src/types.ts
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -27889,6 +27895,7 @@ function createSessionState(sessionId) {
   return {
     sessionId,
     handles: /* @__PURE__ */ new Map(),
+    calls: [],
     nextId: {
       panel: 0,
       design_profile: 0,
@@ -28034,6 +28041,72 @@ function markHandlesLost(store, lostIds) {
     ...prev,
     handles: new Map([...prev.handles].filter(([id]) => !lost.has(id)))
   }));
+}
+function appendRecordedCall(store, draft) {
+  const recorded = { ...draft, seq: store.getState().calls.length + 1 };
+  store.setState((prev) => ({ ...prev, calls: [...prev.calls, recorded] }));
+  return recorded;
+}
+function getRecordedCalls(store) {
+  return store.getState().calls;
+}
+
+// src/engine/callRecorder.ts
+var NON_REPLAYED_METHODS = ["ping", "restore", "list_objects", "drop_object"];
+var INPUT_FILE_PARAMS = {
+  load_panel: ["path"]
+};
+function sha256OfFile(path) {
+  return new Promise((resolve3, reject) => {
+    const hash2 = createHash("sha256");
+    createReadStream(path).on("error", reject).on("data", (chunk) => hash2.update(chunk)).on("end", () => resolve3(hash2.digest("hex")));
+  });
+}
+async function describeFile(param, path) {
+  const [info, sha256] = await Promise.all([stat(path), sha256OfFile(path)]);
+  return { param, path, sizeBytes: info.size, sha256 };
+}
+var describeInputFiles = async (method, params) => {
+  const names = INPUT_FILE_PARAMS[method] ?? [];
+  const files = names.flatMap((param) => {
+    const value = params[param];
+    return typeof value === "string" && value.length > 0 ? [describeFile(param, value)] : [];
+  });
+  return Promise.all(files);
+};
+function errorMessage(error48) {
+  return error48 instanceof Error ? error48.message : String(error48);
+}
+async function settleInputs(pending) {
+  try {
+    return { inputs: await pending };
+  } catch (error48) {
+    return { inputs: [], inputError: errorMessage(error48) };
+  }
+}
+function recordCalls(store, inner, options = {}) {
+  const describeInputs = options.describeInputs ?? describeInputFiles;
+  return {
+    getStatus: () => inner.getStatus(),
+    async call(method, params, callOptions) {
+      if (NON_REPLAYED_METHODS.includes(method)) return inner.call(method, params, callOptions);
+      const sent = structuredClone(params);
+      const pendingInputs = settleInputs(describeInputs(method, sent));
+      const response = await inner.call(method, params, callOptions);
+      const outcome = await pendingInputs;
+      if (!response.error) {
+        appendRecordedCall(store, {
+          tool: callOptions?.createdBy ?? method,
+          method,
+          params: sent,
+          handlesCreated: (response.objectsCreated ?? []).map((created) => created.id),
+          result: response.result,
+          ...outcome
+        });
+      }
+      return response;
+    }
+  };
 }
 
 // src/engine/workerPool.ts
@@ -28787,7 +28860,7 @@ function createToolRegistry(tools, env) {
 // src/tools/didPing.ts
 var didPingTool = defineTool({
   name: "did_ping",
-  description: "Smoke test for the DID MCP server. Round-trips a message through the R bridge and returns R version, jsonlite version, worker package provenance, and an echo of the input. Use this to verify the server and R bridge are wired correctly.",
+  description: "Setup check and smoke test for the DID MCP server. Round-trips a message through the R bridge and returns the R version, jsonlite version, worker package provenance, an echo of the input, and `setup`: whether every required R package is installed (ready), the missing required and optional packages, and install_command, the exact Rscript command that installs them with this server's own copy of install_packages.R. Call it first, and show the user install_command when ready is false.",
   inputSchema: external_exports3.strictObject({
     echo: external_exports3.string().optional().describe("Optional string echoed back verbatim by the R bridge.")
   }),
@@ -28799,10 +28872,12 @@ var didPingTool = defineTool({
       { timeoutMs: ctx.timeoutMs, createdBy: ctx.toolName }
     );
     if (response.error) return rErrorResult(response.error);
+    const bridge = response.result;
     return successResult({
       pong: true,
       activeWorkerId: response.workerId,
-      bridge: response.result
+      setup: bridge?.setup,
+      bridge
     });
   }
 });
@@ -29130,6 +29205,69 @@ var didCompareEstimatorsTool = defineTool({
   }
 });
 
+// src/tools/didRobustness.ts
+var ROBUSTNESS_DIMENSIONS = [
+  "estimator",
+  "control_group",
+  "anticipation",
+  "covariates",
+  "est_method",
+  "cluster",
+  "drop_cohort"
+];
+var FORWARDED_OPTIONS2 = [
+  "vary",
+  "cluster_var",
+  "control_group",
+  "est_method",
+  "min_e",
+  "max_e",
+  "weights_var",
+  "anticipation",
+  "bstrap",
+  "cband",
+  "base_period",
+  "seed"
+];
+var didRobustnessTool = defineTool({
+  name: "did_robustness",
+  description: "Step 3: rerun a base specification, changing one choice per row, and return the rows with a summary. Dimensions: estimator (the other estimators), control_group, anticipation (0 vs 1) and est_method (cs only; est_method only with covariates), covariates (with vs without), cluster (unit level vs the assignment level) and, only when listed in vary, drop_cohort (the sample without each treated cohort). Each row reports the overall ATT, SE, CI, units and clusters, and same_target: whether it estimates the base's treated cohorts at each post-treatment event time (a row without a cohort does not, nor does an anticipation row that leaves out an early cohort). The summary describes the rows that keep the target apart from the others; a row that does not apply is skipped with a reason. The base row equals did_estimate with the same arguments. Fix and report the base specification before reading the grid. Creates no handles.",
+  inputSchema: external_exports3.strictObject({
+    panel_id: PANEL_ID,
+    estimator: external_exports3.enum(ESTIMATORS).optional().describe("Base estimator. Default 'cs'."),
+    vary: external_exports3.array(external_exports3.enum(ROBUSTNESS_DIMENSIONS)).min(1).optional().describe("Dimensions to vary. Default: every dimension except drop_cohort."),
+    outcome_var: OPTIONAL_OUTCOME,
+    xformla_vars: covariateList(
+      "Base covariates (cs, sa, did2s, bjs). With covariates, the grid adds a row without them and, for cs, rows for the other est_method values."
+    ).optional(),
+    cluster_var: columnName("Base clustering variable. Defaults to the panel's id_var.").optional(),
+    control_group: external_exports3.enum(["nevertreated", "notyettreated"]).optional().describe("CS only. Default 'notyettreated'."),
+    est_method: external_exports3.enum(["dr", "ipw", "reg"]).optional().describe("CS only. Default 'dr'."),
+    min_e: eventTime("Restrict each row's event study to event_time >= min_e.").optional(),
+    max_e: eventTime("Restrict each row's event study to event_time <= max_e.").optional(),
+    weights_var: columnName("Optional sampling-weights column (not staggered).").optional(),
+    anticipation: external_exports3.int().nonnegative().optional().describe("CS only. Default 0."),
+    bstrap: external_exports3.boolean().optional().describe("CS only: bootstrap inference. Default true."),
+    cband: external_exports3.boolean().optional().describe("CS only: uniform confidence band. Default true."),
+    base_period: CS_BASE_PERIOD,
+    seed: RNG_SEED
+  }),
+  timeoutMs: ROBUSTNESS_TIMEOUT_MS,
+  annotations: READ_ONLY,
+  handler: async (input, ctx) => {
+    const schema = requirePanel(ctx.store, input.panel_id);
+    const outcome = requireOutcome(ctx.toolName, input.outcome_var, schema);
+    return runRTool(ctx, "robustness", {
+      panel_id: input.panel_id,
+      estimator: input.estimator ?? "cs",
+      ...panelColumns(schema),
+      outcome_var: outcome,
+      xformla_vars: input.xformla_vars ?? [],
+      ...definedFields(input, FORWARDED_OPTIONS2)
+    });
+  }
+});
+
 // src/tools/didExtractEventStudy.ts
 var didExtractEventStudyTool = defineTool({
   name: "did_extract_event_study",
@@ -29151,7 +29289,7 @@ var didExtractEventStudyTool = defineTool({
 });
 
 // src/tools/didHonestSensitivity.ts
-var FORWARDED_OPTIONS2 = [
+var FORWARDED_OPTIONS3 = [
   "method",
   "Mbarvec",
   "Mvec",
@@ -29166,7 +29304,7 @@ var FORWARDED_OPTIONS2 = [
 var mGrid = (description) => external_exports3.array(external_exports3.number().nonnegative()).min(1).describe(description);
 var didHonestSensitivityTool = defineTool({
   name: "did_honest_sensitivity",
-  description: "Step 5: HonestDiD robust sensitivity analysis. Takes an `event_study` handle; returns robust confidence intervals under relative-magnitude (default) or smoothness restrictions on pre-trend violations, plus the original (non-robust) CI, for one target parameter: the average of the post-period effects by default (target='first_post' or a custom l_vec also available; the result names it in target/target_label). breakdown_M is the largest tested M whose robust CI excludes zero; it is 0 when the original CI already includes zero (significant_original=false), and breakdown_censored=true means every tested M excluded zero, so the true breakdown is at least breakdown_M. Registers an `honest_result` handle.",
+  description: "Step 5: HonestDiD robust sensitivity analysis. Takes an `event_study` handle; returns robust confidence intervals under relative-magnitude (default) or smoothness restrictions on pre-trend violations, plus the original (non-robust) CI, for one target parameter. By default the target is the overall ATT, the post-period effects weighted by the treated units observed at each event time (the average over treated unit-periods that the estimators' overall ATTs report); event studies without a recorded event-time composition default to the equally weighted post-period average. target='post_average', 'first_post' or a custom l_vec are also available; the result names the target in target/target_label and gives its point estimate as target_estimate. When an event window leaves out post event times the estimate observes (max_post_periods here, or max_e given earlier), the label says 'overall ATT over the window only' and `notes` names them. breakdown_M is the largest tested M whose robust CI excludes zero; it is 0 when the original CI already includes zero (significant_original=false), and breakdown_censored=true means every tested M excluded zero, so the true breakdown is at least breakdown_M. Registers an `honest_result` handle.",
   inputSchema: external_exports3.strictObject({
     event_study_id: EVENT_STUDY_ID,
     method: external_exports3.enum(["relative_magnitudes", "smoothness"]).optional().describe(
@@ -29186,8 +29324,8 @@ var didHonestSensitivityTool = defineTool({
       "Max number of pre-treatment periods to keep (closest-to-zero retained). Default 5. Pass a large value to disable. HonestDiD scales poorly with n_pre; 10-pre is about 70 s per Mbar."
     ),
     max_post_periods: external_exports3.int().positive().optional().describe("Max number of post-treatment periods to keep (earliest retained). Default 5. Pass a large value to disable."),
-    target: external_exports3.enum(["post_average", "first_post"]).default("post_average").describe(
-      "Target parameter for the original CI, robust CIs and breakdown: post_average (default, equal weights on the kept post periods) or first_post (the first post-period effect, HonestDiD's own default). Ignored when l_vec is given."
+    target: external_exports3.enum(["overall_att", "post_average", "first_post"]).optional().describe(
+      "Target parameter for the original CI, robust CIs and breakdown: overall_att (the default when the event study records its event-time composition: post-period effects weighted by treated units, matching the overall ATT), post_average (equal weights on the kept post periods; the default otherwise) or first_post (the first post-period effect, HonestDiD's own default). Anticipation periods get weight 0. Ignored when l_vec is given."
     ),
     l_vec: external_exports3.array(external_exports3.number()).min(1).optional().describe(
       "Custom weights over the kept post-treatment periods (one per period, earliest first). Overrides target."
@@ -29203,7 +29341,7 @@ var didHonestSensitivityTool = defineTool({
     return runRTool(ctx, "honest_sensitivity", {
       event_study_id: input.event_study_id,
       handle_id: reserveHandleId(ctx.store, "honest_result"),
-      ...definedFields(input, FORWARDED_OPTIONS2)
+      ...definedFields(input, FORWARDED_OPTIONS3)
     });
   }
 });
@@ -29211,13 +29349,19 @@ var didHonestSensitivityTool = defineTool({
 // src/tools/didPowerAnalysis.ts
 var didPowerAnalysisTool = defineTool({
   name: "did_power_analysis",
-  description: "Step 4: pretrends power analysis. Takes an `event_study` handle; returns the linear pre-trend slope detectable at each target power (default 0.5 and 0.8) via pretrends::slope_for_power. Optionally runs pretrends() if `deltatrue` is supplied. Registers a `power_result` handle.",
+  description: "Step 4: pretrends power analysis. Takes an `event_study` handle; returns the linear pre-trend slope detectable at each target power (default 0.5 and 0.8) via pretrends::slope_for_power, in outcome units per period. Each slope also carries implied_bias, the bias that trend would cause in the target parameter if it continued after treatment, and bias_ratio, that bias as a share of the target's estimate; the target is chosen as in did_honest_sensitivity and returned in `target`, with `notes` when it leaves out post event times an event window (max_e) cut, so it is not the overall ATT, or when the default falls back to equal weights. Optionally runs pretrends() if `deltatrue` is supplied. Registers a `power_result` handle.",
   inputSchema: external_exports3.strictObject({
     event_study_id: EVENT_STUDY_ID,
     target_powers: external_exports3.array(unitInterval("A power level strictly between 0 and 1.")).min(1).optional().describe("Target power levels for slope_for_power(). Default: [0.5, 0.8]."),
     reference_period: eventTime("Omitted event time. Default: the event-study handle's reference_period (-1, or -1 - anticipation for CS universal; -1 if the handle has none). A different value triggers a warning.").optional(),
     deltatrue: external_exports3.array(external_exports3.number()).min(1).optional().describe(
       "Optional hypothesized trend violation vector (one entry per event time, excluding the reference period). If provided, the tool additionally runs pretrends() and returns df_power."
+    ),
+    target: external_exports3.enum(["overall_att", "post_average", "first_post"]).optional().describe(
+      "Target parameter for implied_bias, as in did_honest_sensitivity: overall_att by default when the event study records its event-time composition, else post_average."
+    ),
+    seed: RNG_SEED.describe(
+      "Optional RNG seed for the randomized integrals pretrends uses to compute power (mvtnorm::pmvnorm). Default 20260101, so reruns agree; the seed used is returned as seed_used."
     )
   }),
   annotations: ADDITIVE,
@@ -29226,7 +29370,7 @@ var didPowerAnalysisTool = defineTool({
     return runRTool(ctx, "power_analysis", {
       event_study_id: input.event_study_id,
       handle_id: reserveHandleId(ctx.store, "power_result"),
-      ...definedFields(input, ["target_powers", "reference_period", "deltatrue"])
+      ...definedFields(input, ["target_powers", "reference_period", "deltatrue", "target", "seed"])
     });
   }
 });
@@ -29294,14 +29438,15 @@ var didPlotTool = defineTool({
 });
 
 // src/tools/didDrdid.ts
-var FORWARDED_OPTIONS3 = [
+var FORWARDED_OPTIONS4 = [
   "treated_var",
   "est_method",
   "time_values",
   "panel",
   "weights_var",
   "boot",
-  "nboot"
+  "nboot",
+  "seed"
 ];
 var didDrdidTool = defineTool({
   name: "did_drdid",
@@ -29320,7 +29465,10 @@ var didDrdidTool = defineTool({
     panel: external_exports3.boolean().optional().describe("Treat the data as panel (default true) vs. repeated cross-section."),
     weights_var: columnName("Optional sampling-weights column.").optional(),
     boot: external_exports3.boolean().optional().describe("Bootstrap CI. Default false."),
-    nboot: external_exports3.int().positive().optional().describe("Bootstrap iterations. Default 999.")
+    nboot: external_exports3.int().positive().optional().describe("Bootstrap iterations. Default 999."),
+    seed: RNG_SEED.describe(
+      "Optional RNG seed for the bootstrap (boot: true). Default 20260101, so reruns agree; the seed used is reported as metadata.seed_used."
+    )
   }),
   annotations: ADDITIVE,
   handler: async (input, ctx) => {
@@ -29332,7 +29480,7 @@ var didDrdidTool = defineTool({
       ...panelColumns(schema),
       outcome_var: outcome,
       xformla_vars: input.xformla_vars ?? [],
-      ...definedFields(input, FORWARDED_OPTIONS3)
+      ...definedFields(input, FORWARDED_OPTIONS4)
     });
   }
 });
@@ -29356,31 +29504,635 @@ var didReportTool = defineTool({
   }
 });
 
-// src/tools/index.ts
-var DID_TOOLS = [
-  didPingTool,
-  didSessionTool,
-  didLoadPanelTool,
-  didCheckPanelTool,
-  didProfileDesignTool,
-  didRecodeNeverTreatedTool,
-  didPlotRolloutTool,
-  didEstimateTool,
-  didCompareEstimatorsTool,
-  didExtractEventStudyTool,
-  didHonestSensitivityTool,
-  didPowerAnalysisTool,
-  didDiagnoseTwfeTool,
-  didPlotTool,
-  didDrdidTool,
-  didReportTool
+// src/tools/didExportReplay.ts
+import { homedir, tmpdir as tmpdir3 } from "node:os";
+import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
+
+// src/replay/exportReplay.ts
+import { createHash as createHash2 } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync as existsSync3,
+  mkdirSync as mkdirSync3,
+  readFileSync,
+  readdirSync,
+  rmSync as rmSync2,
+  statSync,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import { dirname as dirname3, join as join5 } from "node:path";
+
+// src/replay/analysisScript.ts
+var SCRIPT_HEADER = `# Replay of a did-mcp analysis. Run from this folder with:
+#   Rscript analysis.R
+# (not --vanilla, so your library or renv applies; or set R_LIBS). It needs only
+# R and the R packages the analysis used: no agent, no Node, no MCP server.
+#
+# Input files are read from data/ next to this script, or from the folder in
+# DID_REPLAY_DATA_DIR. Their SHA-256 checksums are verified before anything
+# runs (set DID_REPLAY_IGNORE_CHECKSUMS=1 to skip). Every step's result is
+# written to results/ and compared with expected/ at the end.
+`;
+var SCRIPT_SETUP = `
+replay_root <- local({
+  file_arg <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE))
+  if (length(file_arg) > 0L) {
+    dirname(normalizePath(gsub("~+~", " ", file_arg[1], fixed = TRUE), mustWork = TRUE))
+  } else {
+    getwd()
+  }
+})
+Sys.setenv(
+  DID_MCP_BRIDGE_DIR = file.path(replay_root, "R"),
+  DID_MCP_OUTPUT_DIR = file.path(replay_root, "outputs")
+)
+source(file.path(replay_root, "R", "bridge.R"))
+source(file.path(replay_root, "R", "replay_runner.R"))
+replay <- replay_open(replay_root)
+`;
+function asciiJson(value) {
+  return JSON.stringify(value, null, 2).replace(
+    /[\u007f-￿]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+}
+function rawString(text) {
+  let dashes = "---";
+  while (text.includes(`)${dashes}"`)) dashes += "-";
+  return `r"${dashes}(${text})${dashes}"`;
+}
+function stepComment(step, total) {
+  const created = step.handles_created.length > 0 ? ` -> ${step.handles_created.join(", ")}` : "";
+  const lines = [`# ---- Step ${step.seq} of ${total}: ${step.tool} (RPC "${step.method}")${created}`];
+  if (step.seed_made_explicit !== void 0) {
+    lines.push(
+      `# The original call carried no seed; R used ${step.seed_made_explicit}. It is written out below so the replay is exact.`
+    );
+  }
+  return lines.join("\n");
+}
+function inputParamsArg(step) {
+  if (step.input_params.length === 0) return "";
+  return `,
+  input_params = c(${step.input_params.map((name) => JSON.stringify(name)).join(", ")})`;
+}
+function stepBlock(step, total) {
+  return `${stepComment(step, total)}
+replay_step(replay, ${step.seq}L, ${JSON.stringify(step.tool)}, ${JSON.stringify(step.method)},
+  params_json = ${rawString(asciiJson(step.params))}${inputParamsArg(step)})
+`;
+}
+function renderAnalysisScript(steps) {
+  const blocks = steps.map((step) => stepBlock(step, steps.length)).join("\n");
+  return `${SCRIPT_HEADER}${SCRIPT_SETUP}
+${blocks}
+replay_finish(replay)
+`;
+}
+
+// src/replay/environment.ts
+var REPLAY_MARKER_FILE = "replay.json";
+function asObject(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function str(value, fallback = "") {
+  return typeof value === "string" ? value : fallback;
+}
+function toPackageRecord(entry) {
+  const pkg = asObject(entry);
+  const name = str(pkg.name);
+  const version2 = str(pkg.version);
+  if (pkg.installed !== true || !name || !version2) return [];
+  return [{
+    name,
+    version: version2,
+    remote_sha: typeof pkg.remoteSha === "string" ? pkg.remoteSha : null,
+    loaded: typeof pkg.loadedVersion === "string"
+  }];
+}
+function buildEnvironment(pingResult, didMcpVersion) {
+  const ping = asObject(pingResult);
+  const provenance = asObject(ping.package_provenance);
+  const packages = Array.isArray(provenance.packages) ? provenance.packages : [];
+  return {
+    did_mcp_version: didMcpVersion,
+    r_version: str(ping.r_version, "unknown"),
+    platform: str(ping.r_platform, "unknown"),
+    jsonlite_version: str(ping.jsonlite_version, "unknown"),
+    packages: packages.flatMap(toPackageRecord)
+  };
+}
+
+// src/replay/readme.ts
+function inputLines(inputs, includeData) {
+  if (inputs.length === 0) return "This analysis read no input files.";
+  const files = inputs.map((input) => `- \`${input.file}\` (${input.size_bytes} bytes, SHA-256 \`${input.sha256}\`)`).join("\n");
+  const where = includeData ? "Copies are in `data/`." : "The data are **not included**: put these files in `data/` next to `analysis.R`, or point `DID_REPLAY_DATA_DIR` at the folder that holds them. Their checksums are verified before anything runs.";
+  return `${where}
+
+${files}`;
+}
+function stepLines(steps) {
+  return steps.map((step) => `${step.seq}. \`${step.tool}\` (${step.method})`).join("\n");
+}
+function renderReadme(steps, inputs, includeData, didMcpVersion) {
+  return `# Replay of a did-mcp analysis
+
+Rerun the analysis with only R and the R packages it used: no agent, no Node, no MCP
+server. Created by \`did_export_replay\` (did-mcp ${didMcpVersion}).
+
+## Rerun
+
+\`\`\`bash
+cd <this folder>
+Rscript analysis.R
+\`\`\`
+
+Do not use \`--vanilla\`, so your user library or renv project applies; or set \`R_LIBS\`.
+The script sources the bundled R code, checks the input checksums, warns when an installed
+package version differs from \`environment.json\`, runs the ${steps.length} steps below, writes
+each result to \`results/\`, and compares it with \`expected/\`: numbers at a relative
+tolerance of 1e-8, text exactly once local paths in it are reduced to their last part and
+date-times (when a step ran) are masked. Fields holding file paths, timings or package
+provenance are skipped. It prints
+\`REPLAY MATCH\` or \`REPLAY MISMATCH\` and exits with status 1 on a mismatch.
+
+Environment variables: \`DID_REPLAY_DATA_DIR\` (input folder, default \`data/\`) and
+\`DID_REPLAY_IGNORE_CHECKSUMS=1\` (skip the input checks).
+
+## Data
+
+${inputLines(inputs, includeData)}
+
+## Steps
+
+${stepLines(steps)}
+
+## Files
+
+| File | Content |
+|---|---|
+| \`analysis.R\` | One block per step; each calls the did-mcp R handler with the recorded parameters |
+| \`R/\` | The did-mcp R sources (\`bridge.R\`, handlers, \`replay_runner.R\`) |
+| \`calls.json\` | The recorded steps: tool, method, parameters, handles created |
+| \`specifications.md\` | Every specification the session estimated, with its overall ATT |
+| \`inputs.json\` | Input file names, sizes and SHA-256 checksums |
+| \`environment.json\` | R version, platform, did-mcp version and package versions |
+| \`expected/\` | The original result of each step, for the comparison |
+| \`results/\` | The result of each step in the latest rerun (written by \`analysis.R\`) |
+| \`outputs/\` | Plots and reports the rerun writes |
+| \`replay.json\` | Marker used by \`did_export_replay\` to recognise this folder |
+${includeData ? "| `data/` | Copies of the input files |\n" : ""}
+Bootstrap seeds are part of the recorded parameters, so random steps give the same numbers.
+Absolute local paths are not stored anywhere in this folder.
+`;
+}
+
+// src/replay/specifications.ts
+var SETTING_KEYS = [
+  "outcome_var",
+  "xformla_vars",
+  "control_group",
+  "anticipation",
+  "est_method",
+  "cluster_var",
+  "weights_var",
+  "base_period",
+  "min_e",
+  "max_e",
+  "bstrap",
+  "cband",
+  "boot",
+  "nboot",
+  "seed",
+  "panel_id"
 ];
+var NO_ESTIMATOR = "\u2014";
+var STATUSES = ["ok", "error", "skipped"];
+function asObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+function asNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function asText(value) {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function describeSettings(params) {
+  const parts = SETTING_KEYS.flatMap((key) => {
+    const value = params[key];
+    if (value === void 0 || value === null) return [];
+    if (Array.isArray(value)) return value.length > 0 ? [`${key}=${value.map(String).join("+")}`] : [];
+    return [`${key}=${String(value)}`];
+  });
+  return parts.length > 0 ? parts.join("; ") : "package defaults";
+}
+function envelopeRow(call, estimator, specification, envelope) {
+  const overall = asObject2(asObject2(envelope).overall);
+  return {
+    call: call.seq,
+    tool: call.tool,
+    estimator,
+    specification,
+    status: "ok",
+    att: asNumber(overall.att),
+    se: asNumber(overall.se),
+    ci_lower: asNumber(overall.ci_lower),
+    ci_upper: asNumber(overall.ci_upper),
+    n_units: asNumber(asObject2(asObject2(envelope).metadata).n_units),
+    note: null
+  };
+}
+function failedRow(call, estimator, specification, note) {
+  return {
+    call: call.seq,
+    tool: call.tool,
+    estimator,
+    specification,
+    status: "error",
+    att: null,
+    se: null,
+    ci_lower: null,
+    ci_upper: null,
+    n_units: null,
+    note
+  };
+}
+var fromEstimate = (call) => [
+  envelopeRow(call, asText(call.params.estimator) ?? "unknown", describeSettings(call.params), call.result)
+];
+var fromDrdid = (call) => [envelopeRow(call, "drdid", describeSettings(call.params), call.result)];
+var fromCompare = (call) => {
+  const result = asObject2(call.result);
+  const envelopes = asObject2(result.envelopes);
+  const errors = asObject2(result.errors);
+  const settings = describeSettings(call.params);
+  const estimators = Array.isArray(call.params.estimators) ? call.params.estimators.map(String) : [];
+  return estimators.map(
+    (estimator) => estimator in envelopes ? envelopeRow(call, estimator, settings, envelopes[estimator]) : failedRow(call, estimator, settings, asText(errors[estimator]) ?? "no result returned")
+  );
+};
+var fromRobustness = (call) => {
+  const rows = asObject2(call.result).rows;
+  const base = `base: ${describeSettings(call.params)}`;
+  return (Array.isArray(rows) ? rows : []).map((value) => {
+    const row = asObject2(value);
+    const status = STATUSES.find((s) => s === row.status) ?? "error";
+    return {
+      call: call.seq,
+      tool: call.tool,
+      estimator: asText(row.estimator) ?? (status === "skipped" ? NO_ESTIMATOR : asText(call.params.estimator) ?? ""),
+      specification: row.dimension === "base" ? base : asText(row.change) ?? "unlabelled row",
+      status,
+      att: asNumber(row.att),
+      se: asNumber(row.se),
+      ci_lower: asNumber(row.ci_lower),
+      ci_upper: asNumber(row.ci_upper),
+      n_units: asNumber(row.n_units),
+      note: asText(row.message)
+    };
+  });
+};
+var EXTRACTORS = {
+  estimate: fromEstimate,
+  compare_estimators: fromCompare,
+  drdid: fromDrdid,
+  robustness: fromRobustness
+};
+function specificationRows(calls) {
+  return calls.flatMap((call) => EXTRACTORS[call.method]?.(call) ?? []);
+}
+function formatNumber(value) {
+  return value === null ? "" : String(Number(value.toPrecision(4)));
+}
+function formatCount(value) {
+  return value === null ? "" : String(value);
+}
+function cell(text) {
+  return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+function tableLine(row) {
+  const ci = row.ci_lower === null || row.ci_upper === null ? "" : `[${formatNumber(row.ci_lower)}, ${formatNumber(row.ci_upper)}]`;
+  const status = row.note === null ? row.status : `${row.status}: ${row.note}`;
+  const cells = [
+    String(row.call),
+    row.tool,
+    row.estimator,
+    row.specification,
+    formatNumber(row.att),
+    formatNumber(row.se),
+    ci,
+    formatCount(row.n_units),
+    status
+  ];
+  return `| ${cells.map(cell).join(" | ")} |`;
+}
+function renderSpecifications(rows) {
+  const ran = rows.filter((row) => row.status === "ok").length;
+  const intro = rows.length === 0 ? ["No estimation tool ran in this session."] : [
+    `The session's estimation tools ran ${rows.length} specification(s), ${ran} with an estimate, listed in`,
+    "the order they ran. A report presents one of them as the main result; this log shows the others.",
+    "A call that returned an error was not recorded and is not listed; an estimator that a comparison",
+    "or a robustness grid could not run is listed with its reason. Call numbers match calls.json.",
+    "",
+    "| Call | Tool | Estimator | Specification | ATT | SE | 95% CI | Units | Status |",
+    "|---:|---|---|---|---:|---:|---|---:|---|",
+    ...rows.map(tableLine)
+  ];
+  return ["# Specifications estimated in this session", "", ...intro, ""].join("\n");
+}
+
+// src/replay/spec.ts
+import { basename } from "node:path";
+var SEEDED_METHODS = ["estimate", "compare_estimators", "robustness", "power_analysis", "drdid"];
+function isObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function findSeedUsed(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findSeedUsed(item);
+      if (found !== void 0) return found;
+    }
+    return void 0;
+  }
+  if (!isObject2(value)) return void 0;
+  if (typeof value.seed_used === "number") return value.seed_used;
+  for (const item of Object.values(value)) {
+    const found = findSeedUsed(item);
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+var PATH_START = /(?<![\w.:~\\/])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/(?=[\w.~@+-]))/;
+var GLUED = /[\w.:~\\/]/;
+var TRAILING_PUNCTUATION = /[)\]}>,;:'"!?]+$/;
+var FILE_EXTENSION = /\.[A-Za-z0-9]{1,6}$/;
+function folderStart(text, folder, from = 0) {
+  const at = text.indexOf(folder, from);
+  if (at <= 0) return at;
+  return GLUED.test(text[at - 1] ?? "") ? folderStart(text, folder, at + 1) : at;
+}
+function nextPathStart(text, folders) {
+  const match = PATH_START.exec(text);
+  const byRule = match ? { start: match.index, minEnd: match.index } : void 0;
+  return folders.reduce((best, folder) => {
+    const start = folderStart(text, folder);
+    if (start < 0) return best;
+    const candidate = { start, minEnd: start + folder.length };
+    const earlier = !best || start < best.start || start === best.start && candidate.minEnd > best.minEnd;
+    return earlier ? candidate : best;
+  }, byRule);
+}
+function wordEnd(text, from) {
+  return from + (/^[^\t\n\v\f\r ]*/.exec(text.slice(from))?.[0].length ?? 0);
+}
+function pathEnd(text, start, minEnd) {
+  const end = wordEnd(text, minEnd);
+  const words = text.slice(start, end).split(/[\t\n\v\f\r ]+/);
+  const last = (words[words.length - 1] ?? "").replace(TRAILING_PUNCTUATION, "");
+  if (FILE_EXTENSION.test(last)) return end;
+  const next = /^ ([^\t\n\v\f\r ]+)/.exec(text.slice(end));
+  return next && /[\\/]/.test(next[1] ?? "") ? pathEnd(text, start, end + 1) : end;
+}
+function scrubText(text, folders) {
+  const hit = nextPathStart(text, folders);
+  if (!hit) return text;
+  const end = pathEnd(text, hit.start, hit.minEnd);
+  const region = text.slice(hit.start, end);
+  const base = region.slice(Math.max(region.lastIndexOf("/"), region.lastIndexOf("\\")) + 1);
+  return text.slice(0, hit.start) + base + scrubText(text.slice(end), folders);
+}
+function scrubPaths(value, localFolders = []) {
+  const folders = [...new Set(localFolders.map((folder) => folder.replace(/[\\/]+$/, "")))].filter((folder) => folder.length > 1).sort((a, b) => b.length - a.length);
+  const walk = (item) => {
+    if (typeof item === "string") return scrubText(item, folders);
+    if (Array.isArray(item)) return item.map(walk);
+    if (isObject2(item)) return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+    return item;
+  };
+  return walk(value);
+}
+function portableName(path) {
+  return basename(path.replace(/\\/g, "/"));
+}
+function withBaseNames(call) {
+  const entries = call.inputs.map((input) => [input.param, portableName(input.path)]);
+  return {
+    params: { ...call.params, ...Object.fromEntries(entries) },
+    inputParams: entries.map(([param]) => param)
+  };
+}
+function withExplicitSeed(call, params) {
+  if (!SEEDED_METHODS.includes(call.method) || params.seed !== void 0) return { params };
+  const seed = findSeedUsed(call.result);
+  return seed === void 0 ? { params } : { params: { ...params, seed }, seed };
+}
+function toStep(call) {
+  if (call.inputError) {
+    throw new ToolInputError(
+      `step ${call.seq} (${call.tool}): an input file could not be read when the call was made (${call.inputError}), so its checksum is unknown and the replay cannot be verified.`
+    );
+  }
+  const named = withBaseNames(call);
+  const seeded = withExplicitSeed(call, named.params);
+  return {
+    seq: call.seq,
+    tool: call.tool,
+    method: call.method,
+    handles_created: call.handlesCreated,
+    params: seeded.params,
+    input_params: named.inputParams,
+    ...seeded.seed === void 0 ? {} : { seed_made_explicit: seeded.seed }
+  };
+}
+function buildReplaySteps(calls) {
+  return calls.map(toStep);
+}
+function buildInputManifest(calls) {
+  const byName = /* @__PURE__ */ new Map();
+  for (const input of calls.flatMap((call) => call.inputs)) {
+    const file2 = portableName(input.path);
+    const entry = { file: file2, size_bytes: input.sizeBytes, sha256: input.sha256 };
+    const known = byName.get(file2);
+    if (known && known.sha256 !== entry.sha256) {
+      throw new ToolInputError(
+        `two different input files are both named '${file2}'; rename one and reload it so the replay can keep them apart.`
+      );
+    }
+    byName.set(file2, entry);
+  }
+  return [...byName.values()];
+}
+function inputSources(calls) {
+  return new Map(calls.flatMap((call) => call.inputs).map((input) => [portableName(input.path), input.path]));
+}
+function stepFileName(step) {
+  return `step_${String(step.seq).padStart(3, "0")}_${step.method}.json`;
+}
+
+// src/replay/exportReplay.ts
+var EXCLUDED_R_FILES = /* @__PURE__ */ new Set(["install_packages.R"]);
+var GENERATED_FILES = [
+  "analysis.R",
+  "calls.json",
+  "inputs.json",
+  "environment.json",
+  "README.md",
+  "specifications.md",
+  REPLAY_MARKER_FILE
+];
+var STEP_FOLDERS = ["expected", "results"];
+var STEP_FILE = /^step_\d{3,}_[a-z_]+\.json$/;
+var R_FILE = /^[\w.-]+\.R$/;
+function readMarker(dir) {
+  try {
+    const parsed = JSON.parse(readFileSync(join5(dir, REPLAY_MARKER_FILE), "utf-8"));
+    const isReplay = typeof parsed === "object" && parsed !== null && parsed.kind === "did-mcp-replay";
+    return isReplay ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function checkTarget(dir, overwrite) {
+  if (!existsSync3(dir)) return void 0;
+  if (!statSync(dir).isDirectory()) throw new ToolInputError(`'${dir}' exists and is not a folder.`);
+  if (readdirSync(dir).length === 0) return void 0;
+  if (!overwrite) {
+    throw new ToolInputError(
+      `'${dir}' is not empty. Pass overwrite: true to replace a previous replay there, or choose another dir.`
+    );
+  }
+  const marker = readMarker(dir);
+  if (!marker) {
+    throw new ToolInputError(
+      `'${dir}' is not empty and has no did-mcp ${REPLAY_MARKER_FILE}, so it is not a previous replay; refusing to overwrite it.`
+    );
+  }
+  return marker;
+}
+function sha256Of(path) {
+  return createHash2("sha256").update(readFileSync(path)).digest("hex");
+}
+function checkInputsForCopy(inputs, sources) {
+  for (const input of inputs) {
+    const source = sources.get(input.file);
+    if (!source || !existsSync3(source)) {
+      throw new ToolInputError(`include_data: input file '${input.file}' no longer exists where it was loaded from.`);
+    }
+    if (sha256Of(source) !== input.sha256) {
+      throw new ToolInputError(
+        `include_data: '${input.file}' changed after it was loaded; copying it would not reproduce the analysis.`
+      );
+    }
+  }
+}
+function writeJson(path, value) {
+  writeFileSync2(path, `${JSON.stringify(value, null, 2)}
+`);
+}
+function isFolder(path) {
+  return existsSync3(path) && statSync(path).isDirectory();
+}
+function removeFolderIfEmpty(path) {
+  if (isFolder(path) && readdirSync(path).length === 0) rmSync2(path, { recursive: true });
+}
+function clearPreviousReplay(dir, previous, rNames) {
+  for (const name of GENERATED_FILES) {
+    const path = join5(dir, name);
+    if (existsSync3(path) && !isFolder(path)) rmSync2(path);
+  }
+  for (const folder of STEP_FOLDERS.map((name) => join5(dir, name)).filter(isFolder)) {
+    for (const name of readdirSync(folder).filter((entry) => STEP_FILE.test(entry))) rmSync2(join5(folder, name));
+    removeFolderIfEmpty(folder);
+  }
+  const recorded = Array.isArray(previous.r_files) ? previous.r_files.map((file2) => String(file2).replace(/^R\//, "")) : [];
+  for (const name of new Set([...recorded, ...rNames].filter((entry) => R_FILE.test(entry)))) {
+    rmSync2(join5(dir, "R", name), { force: true });
+  }
+  removeFolderIfEmpty(join5(dir, "R"));
+}
+function rSourceNames(rDir) {
+  return readdirSync(rDir).filter((name) => name.endsWith(".R") && !EXCLUDED_R_FILES.has(name)).sort();
+}
+function copyRSources(rDir, dir, names) {
+  mkdirSync3(join5(dir, "R"), { recursive: true });
+  for (const name of names) copyFileSync(join5(rDir, name), join5(dir, "R", name));
+  return names.map((name) => `R/${name}`);
+}
+function scrubFolders(calls, localFolders) {
+  return [...localFolders, ...calls.flatMap((call) => call.inputs.map((input) => dirname3(input.path)))];
+}
+function writeExpected(dir, calls, localFolders) {
+  const folders = scrubFolders(calls, localFolders);
+  mkdirSync3(join5(dir, "expected"), { recursive: true });
+  return calls.map((call) => {
+    const name = `expected/${stepFileName(call)}`;
+    writeJson(join5(dir, name), scrubPaths(call.result ?? null, folders));
+    return name;
+  });
+}
+function writeSpecificationLog(dir, calls, localFolders) {
+  const folders = scrubFolders(calls, localFolders);
+  const scrubbed = calls.map((call) => ({ ...call, result: scrubPaths(call.result ?? null, folders) }));
+  writeFileSync2(join5(dir, "specifications.md"), renderSpecifications(specificationRows(scrubbed)));
+  return ["specifications.md"];
+}
+function copyData(dir, inputs, sources) {
+  mkdirSync3(join5(dir, "data"), { recursive: true });
+  return inputs.map((input) => {
+    copyFileSync(sources.get(input.file), join5(dir, "data", input.file));
+    return `data/${input.file}`;
+  });
+}
+function writeSpecFiles(dir, steps, inputs, context, options) {
+  const { includeData, rFiles } = options;
+  const version2 = context.environment.did_mcp_version;
+  const marker = {
+    kind: "did-mcp-replay",
+    did_mcp_version: version2,
+    steps: steps.length,
+    include_data: includeData,
+    inputs,
+    r_files: rFiles
+  };
+  writeFileSync2(join5(dir, "analysis.R"), renderAnalysisScript(steps));
+  writeJson(join5(dir, "calls.json"), steps);
+  writeJson(join5(dir, "inputs.json"), inputs);
+  writeJson(join5(dir, "environment.json"), context.environment);
+  writeFileSync2(join5(dir, "README.md"), renderReadme(steps, inputs, includeData, version2));
+  writeJson(join5(dir, REPLAY_MARKER_FILE), marker);
+  return ["analysis.R", "calls.json", "inputs.json", "environment.json", "README.md", REPLAY_MARKER_FILE];
+}
+function exportReplay(request, context) {
+  const { dir, includeData, overwrite } = request;
+  if (context.calls.length === 0) {
+    throw new ToolInputError("Nothing to export: no replayable R calls have succeeded in this session yet.");
+  }
+  const steps = buildReplaySteps(context.calls);
+  const inputs = buildInputManifest(context.calls);
+  const sources = inputSources(context.calls);
+  const previous = checkTarget(dir, overwrite);
+  if (includeData) checkInputsForCopy(inputs, sources);
+  const rNames = rSourceNames(context.rDir);
+  mkdirSync3(dir, { recursive: true });
+  if (previous) clearPreviousReplay(dir, previous, rNames);
+  const rFiles = copyRSources(context.rDir, dir, rNames);
+  const files = [
+    ...writeSpecFiles(dir, steps, inputs, context, { includeData, rFiles }),
+    ...writeSpecificationLog(dir, context.calls, context.localFolders),
+    ...rFiles,
+    ...writeExpected(dir, context.calls, context.localFolders),
+    ...includeData ? copyData(dir, inputs, sources) : []
+  ].sort();
+  return { dir, steps: steps.length, files, inputs };
+}
 
 // src/version.ts
-import { readFileSync } from "node:fs";
+import { readFileSync as readFileSync2 } from "node:fs";
 var SERVER_NAME = "did-mcp";
 function readManifest(path) {
-  return JSON.parse(readFileSync(path, "utf-8"));
+  return JSON.parse(readFileSync2(path, "utf-8"));
 }
 function isServerManifest(path) {
   try {
@@ -29404,6 +30156,74 @@ function readServerVersion(startDir = moduleDir()) {
   return version2;
 }
 
+// src/tools/didExportReplay.ts
+var DEFAULT_REPLAY_FOLDER = "replay";
+var didExportReplayTool = defineTool({
+  name: "did_export_replay",
+  description: "Export the analysis so far as an agent-free replay: a folder with analysis.R (one block per successful R call, with its exact parameters and seeds), the did-mcp R sources, calls.json, inputs.json (file names, sizes, SHA-256), environment.json (R and package versions), expected/ (the original results) and a README. A coauthor or referee reruns it with `Rscript analysis.R` using only R and the R packages (no agent, Node or MCP) and gets a match/mismatch report against expected/ at 1e-8 relative tolerance. No absolute local paths are written. Data are copied only with include_data. Returns the folder, the number of steps and the files written.",
+  inputSchema: external_exports3.strictObject({
+    dir: external_exports3.string().min(1).refine((value) => isAbsolute(value), "dir must be an absolute path").optional().describe("Absolute path of a durable folder for the replay. Default: a `replay/` folder in the session output directory (temporary; give a durable dir to keep it)."),
+    include_data: external_exports3.boolean().default(false).describe("Copy the input files into data/. Default false: only names, sizes and checksums are recorded, so data stay private."),
+    overwrite: external_exports3.boolean().default(false).describe("Replace a previous replay in a non-empty dir. Refused unless the folder holds a replay.json from an earlier export. Default false.")
+  }),
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  handler: async (input, ctx) => {
+    const ping = await ctx.pool.call("ping", {}, { timeoutMs: ctx.timeoutMs, createdBy: ctx.toolName });
+    if (ping.error) return rErrorResult(ping.error);
+    const { outputDir } = ctx.pool.getStatus();
+    const outcome = exportReplay(
+      {
+        dir: input.dir ?? join6(outputDir, DEFAULT_REPLAY_FOLDER),
+        includeData: input.include_data,
+        overwrite: input.overwrite
+      },
+      {
+        calls: getRecordedCalls(ctx.store),
+        rDir: dirname4(defaultBridgeScript()),
+        environment: buildEnvironment(ping.result, readServerVersion()),
+        localFolders: [outputDir, homedir(), tmpdir3()]
+      }
+    );
+    return successResult({
+      dir: outcome.dir,
+      steps: outcome.steps,
+      files: outcome.files,
+      include_data: input.include_data,
+      inputs: outcome.inputs,
+      rerun: "cd into dir, then: Rscript analysis.R",
+      warnings: [],
+      stdout: []
+    });
+  }
+});
+
+// src/tools/index.ts
+var DID_TOOLS = [
+  didPingTool,
+  didSessionTool,
+  didLoadPanelTool,
+  didCheckPanelTool,
+  didProfileDesignTool,
+  didRecodeNeverTreatedTool,
+  didPlotRolloutTool,
+  didEstimateTool,
+  didCompareEstimatorsTool,
+  didRobustnessTool,
+  didExtractEventStudyTool,
+  didHonestSensitivityTool,
+  didPowerAnalysisTool,
+  didDiagnoseTwfeTool,
+  didPlotTool,
+  didDrdidTool,
+  didReportTool,
+  didExportReplayTool
+];
+
 // src/server.ts
 function poolConfig(config2) {
   return config2.recycleAfterCalls === void 0 ? { rPath: config2.rPath } : { rPath: config2.rPath, recycleAfterCalls: config2.recycleAfterCalls };
@@ -29414,6 +30234,7 @@ async function createDidMcpServer(config2) {
   const store = createSessionStore("s_" + randomBytes3(6).toString("hex"));
   const pool = new WorkerPool(store, poolConfig(config2));
   await pool.start();
+  const recordingPool = recordCalls(store, pool);
   const server = new Server(
     { name: SERVER_NAME, version: version2 },
     { capabilities: { tools: {} } }
@@ -29423,7 +30244,7 @@ async function createDidMcpServer(config2) {
   }));
   server.setRequestHandler(
     CallToolRequestSchema,
-    async (request) => registry2.call(request.params.name, request.params.arguments, { store, pool })
+    async (request) => registry2.call(request.params.name, request.params.arguments, { store, pool: recordingPool })
   );
   return { server, cleanup: () => pool.stop() };
 }

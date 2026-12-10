@@ -9,6 +9,12 @@
 # Phase-3 event_study handle (betahat, sigma, tVec), this tool returns the
 # slope for each requested targetPower plus optional pretrends() output when
 # deltatrue is supplied.
+#
+# Each detectable slope also carries the bias it would imply for the target
+# parameter if the trend continued after treatment: slope x the target-weighted
+# distance of the post periods from the reference, in outcome units, and that
+# bias as a share of the target's estimate. The target is resolved as in
+# did_honest_sensitivity (overall_att when the composition is known).
 # ============================================================================
 
 # The reference (omitted) event time recorded with the event-study handle is
@@ -89,6 +95,8 @@ run_power_analysis <- function(es, params) {
   # NOTE: current pretrends::slope_for_power has signature
   #   slope_for_power(sigma, targetPower, tVec, referencePeriod, prePeriodIndices)
   # and does NOT accept `alpha` (contrary to some older docs). Don't pass it.
+  tgt <- power_target(tVec, betahat, reference_period, params, es$event_composition,
+                      es$observed_post_event_times)
   slopes <- vector("list", length(target_powers))
   for (i in seq_along(target_powers)) {
     tp <- target_powers[i]
@@ -105,7 +113,8 @@ run_power_analysis <- function(es, params) {
         NA_real_
       }
     )
-    slopes[[i]] <- list(target_power = tp, slope = as.numeric(s))
+    slopes[[i]] <- c(list(target_power = tp, slope = as.numeric(s)),
+                     implied_bias(as.numeric(s), tgt))
   }
 
   pretrends_result <- NULL
@@ -144,6 +153,31 @@ run_power_analysis <- function(es, params) {
     detectable_slopes = slopes,
     pretrends         = pretrends_result,
     reference_period  = reference_period,
-    tVec              = as.integer(tVec)
+    tVec              = as.integer(tVec),
+    target            = if (is.null(tgt)) NULL else tgt[c("target", "target_label", "l_vec", "estimate")],
+    notes             = if (is.null(tgt)) list() else tgt$notes
   )
+}
+
+# The target the implied bias refers to (NULL when no post period e >= 0 exists).
+# `per_unit_slope` is the target-weighted distance of the post periods from the
+# reference: a trend of slope s biases the target by s * per_unit_slope.
+# `all_post_times`: the post event times the estimate's sample observes.
+power_target <- function(tVec, betahat, reference_period, params, composition,
+                         all_post_times = NULL) {
+  post_idx <- which(tVec > reference_period)
+  if (!any(tVec[post_idx] >= 0)) return(NULL)
+  ps <- list(tVec = tVec, post_idx = post_idx, n_post_raw = length(post_idx),
+             dropped_post = integer())
+  tgt <- resolve_target_l_vec(ps, params[["target"]], NULL, composition, "did_power_analysis",
+                              all_post_times = all_post_times)
+  c(tgt, list(estimate = sum(tgt$l_vec * betahat[post_idx]),
+              per_unit_slope = sum(tgt$l_vec * (tVec[post_idx] - reference_period))))
+}
+
+implied_bias <- function(slope, tgt) {
+  if (is.null(tgt) || !is.finite(slope)) return(list(implied_bias = NA_real_, bias_ratio = NA_real_))
+  bias <- slope * tgt$per_unit_slope
+  ratio <- if (is.finite(tgt$estimate) && tgt$estimate != 0) abs(bias) / abs(tgt$estimate) else NA_real_
+  list(implied_bias = bias, bias_ratio = ratio)
 }

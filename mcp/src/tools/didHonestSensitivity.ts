@@ -32,7 +32,7 @@ const mGrid = (description: string) => z.array(z.number().nonnegative()).min(1).
 export const didHonestSensitivityTool = defineTool({
   name: "did_honest_sensitivity",
   description:
-    "Step 5: HonestDiD robust sensitivity analysis. Takes an `event_study` handle; returns robust confidence intervals under relative-magnitude (default) or smoothness restrictions on pre-trend violations, plus the original (non-robust) CI, for one target parameter: the average of the post-period effects by default (target='first_post' or a custom l_vec also available; the result names it in target/target_label). breakdown_M is the largest tested M whose robust CI excludes zero; it is 0 when the original CI already includes zero (significant_original=false), and breakdown_censored=true means every tested M excluded zero, so the true breakdown is at least breakdown_M. Registers an `honest_result` handle.",
+    "Step 5: HonestDiD robust sensitivity analysis. Takes an `event_study` handle; returns robust confidence intervals under relative-magnitude (default) or smoothness restrictions on pre-trend violations, plus the original (non-robust) CI, for one target parameter. By default the target is the overall ATT, the post-period effects weighted by the treated units observed at each event time (the average over treated unit-periods that the estimators' overall ATTs report); event studies without a recorded event-time composition default to the equally weighted post-period average. target='post_average', 'first_post' or a custom l_vec are also available; the result names the target in target/target_label and gives its point estimate as target_estimate. When an event window leaves out post event times the estimate observes (max_post_periods here, or max_e given earlier), the label says 'overall ATT over the window only' and `notes` names them. breakdown_M is the largest tested M whose robust CI excludes zero; it is 0 when the original CI already includes zero (significant_original=false), and breakdown_censored=true means every tested M excluded zero, so the true breakdown is at least breakdown_M. Registers an `honest_result` handle.",
   inputSchema: z.strictObject({
     event_study_id: EVENT_STUDY_ID,
     method: z
@@ -67,10 +67,10 @@ export const didHonestSensitivityTool = defineTool({
       .optional()
       .describe("Max number of post-treatment periods to keep (earliest retained). Default 5. Pass a large value to disable."),
     target: z
-      .enum(["post_average", "first_post"])
-      .default("post_average")
+      .enum(["overall_att", "post_average", "first_post"])
+      .optional()
       .describe(
-        "Target parameter for the original CI, robust CIs and breakdown: post_average (default, equal weights on the kept post periods) or first_post (the first post-period effect, HonestDiD's own default). Ignored when l_vec is given.",
+        "Target parameter for the original CI, robust CIs and breakdown: overall_att (the default when the event study records its event-time composition: post-period effects weighted by treated units, matching the overall ATT), post_average (equal weights on the kept post periods; the default otherwise) or first_post (the first post-period effect, HonestDiD's own default). Anticipation periods get weight 0. Ignored when l_vec is given.",
       ),
     l_vec: z
       .array(z.number())

@@ -13,6 +13,8 @@ export const DEFAULT_TOOL_TIMEOUT_MS = 2 * MINUTE_MS;
 export const ESTIMATE_TIMEOUT_MS = 10 * MINUTE_MS;
 /** Budget for did_compare_estimators and did_honest_sensitivity. */
 export const LONG_TOOL_TIMEOUT_MS = 15 * MINUTE_MS;
+/** Budget for did_robustness, which reruns the estimator once per row. */
+export const ROBUSTNESS_TIMEOUT_MS = 30 * MINUTE_MS;
 /** Budget for reloading persisted handles into a replacement worker. */
 export const RESTORE_TIMEOUT_MS = 10 * MINUTE_MS;
 

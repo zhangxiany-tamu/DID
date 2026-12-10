@@ -26,7 +26,7 @@ three coordinated parts:
 - [Repo Map](#repo-map)
 - [Maintainer Read Order](#maintainer-read-order)
 - [Editing Rules](#editing-rules)
-- [Current State (2026-12-09)](#current-state-2026-12-09)
+- [Current State (2026-12-10)](#current-state-2026-12-10)
 
 ## What This Repo Is
 
@@ -66,6 +66,17 @@ three coordinated parts:
 - `install.sh` — symlinks `skill/` into `~/.claude/skills/did-analysis/`, links
   `workflow/did-pipeline.js` into `~/.claude/workflows/`, builds `mcp/`, and
   registers `did-mcp` with `claude mcp add` (`./install.sh --help`).
+  `./install.sh --check` reports missing prerequisites and writes nothing;
+  `scripts/install-check.test.mjs` tests it.
+- `docs/maintainers.md` — package documentation lookup, the validation suites and
+  regenerating the example (kept off the README front page).
+- `docs/other-clients.md` — setup for MCP clients other than Claude Code.
+- `CHANGELOG.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/` — release notes, how to
+  report and contribute, and the issue forms.
+- `scripts/doc-claims.test.mjs` — checks tool lists and counts, estimator counts, the lock
+  file's version and the size of `skill/SKILL.md` against the code.
+- `docs/maintenance/` — dated reviews and the listing drafts; nothing there is
+  published.
 
 ## Maintainer Read Order
 
@@ -89,8 +100,14 @@ three coordinated parts:
   explicitly; update the version ledger only after workflow checks pass.
 - Put new workflow detail in the relevant step guide, not back into
   `skill/SKILL.md`.
-- Keep the MCP tool names in `mcp/src/server.ts` synchronized with the tool map
-  in `skill/SKILL.md` and `skill/METHOD_MATRIX.md`.
+- Keep the MCP tool names in `mcp/src/tools/index.ts` synchronized with the tool map
+  in `skill/SKILL.md` and `skill/METHOD_MATRIX.md`. When a tool is added or removed,
+  update the README's tool list and every "N tools" count;
+  `node --test scripts/doc-claims.test.mjs` fails until they agree.
+- Keep `skill/SKILL.md` under 24,000 bytes (Antigravity CLI cuts longer skills); move
+  detail to a step guide instead.
+- An R recipe in a step guide that `mcp/scripts/test-guide-recipes.R` runs must keep
+  passing it; add a check there when a guide gains a recipe that an MCP tool also computes.
 - Read `*_quick_start.md` before `*-additional.md` when you need package-specific
   detail; use installed help (`skill/scripts/package-doc.R`) for API details.
 - Do not add a new package without updating `skill/SKILL.md`, the relevant step
@@ -112,7 +129,50 @@ three coordinated parts:
 - Prefer built-in package datasets or standard package examples in docs and
   validation notes.
 
-## Current State (2026-12-09)
+## Current State (2026-12-10)
+
+### Completed in 2.2.0
+
+- Practitioner fixes from the [adoption review](docs/maintenance/adoption-review-2026-12-09.md).
+  HonestDiD and the power analysis target the overall ATT by default: the post-period
+  effects weighted by treated units, which for Callaway–Sant'Anna equals `did`'s simple
+  aggregation. The power analysis reports the bias a detectable pre-trend would cause, and
+  HonestDiD notes when its fixed-weight standard error is much smaller than the
+  estimator's own.
+- Clustering: the design profile detects the level at which treatment was assigned;
+  estimates carry cluster counts and event-time composition, with notes below 10 treated
+  clusters; the skill and the workflow cluster at the assignment level.
+- `did_export_replay` writes an agent-free replay folder, with `specifications.md` listing
+  every specification the session estimated. The `mpdta` example is regenerated with state
+  clustering and ships its replay.
+- `did_robustness` (18 tools) reruns the main specification with one choice changed per row
+  and returns the rows with a summary; each row says whether it keeps the main target
+  (`same_target`), and the summary keeps rows with another target apart. The step 3 guide
+  has the same grid as an R recipe, and the workflow runs it on its primary estimator with
+  the estimate's own arguments.
+- Documentation checks: `scripts/doc-claims.test.mjs` (tool lists and counts, estimator
+  counts, lock-file version, `SKILL.md` size) and `mcp/scripts/test-guide-recipes.R` (the
+  step guides' covariance and grid recipes against the MCP). `docs/other-clients.md` covers
+  Codex, Cursor (now Grok Build), Antigravity CLI, Gemini CLI, VS Code and Claude Desktop;
+  `CHANGELOG.md`, `CONTRIBUTING.md` and issue forms were added.
+- Reports open with a summary, state estimands, comparison groups and clusters, round the
+  breakdown value down, sign the negative-weight sum, and describe TWFE diagnostics as
+  comparisons; the workflow's verdict comes with conditional statements.
+- Install: `./install.sh --check` and `did_ping`'s `setup`. The README front page says the
+  steps are informed by Roth et al. (2023) and documents data flow and cost; maintainer
+  material moved to `docs/maintainers.md`. Listing drafts (nothing published) are in
+  `docs/maintenance/listings-2026-12.md`.
+- Code-review fixes: cluster counts and event-time composition describe each estimator's own
+  sample (`cs` the rows `did` kept, `staggered` the rows its balancing keeps, each saying how many
+  units were left out; `sa` the rows `feols` used), and the estimates stay those of the packages
+  called directly; Steps 4 and 5 label a target that an event window (`max_e` or
+  `max_post_periods`) cut "overall ATT over the window only" and say how to include the event
+  times left out; `did_drdid` seeds its bootstrap and has a contract test against
+  `DRDID::drdid`; the replay compares text as well as numbers (date-times masked), after one
+  path-scrubbing rule shared by TypeScript and R (`mcp/src/replay/scrub-cases.json`), refuses
+  a foreign `replay.json` and on overwrite removes only the files it wrote; the workflow checks
+  the exported primary estimate against the one the report uses; `./install.sh --check`
+  survives installer output without a summary.
 
 ### Completed in 2.1.1
 
@@ -144,21 +204,40 @@ three coordinated parts:
 - [`docs/examples/mpdta/`](docs/examples/mpdta/) holds the quick-start output, regenerated by
   its `generate.mjs`.
 
-### Verified on 2026-12-09
+### Verified
 
-- `npm run build`, `npm test` (87 tests), `npm run bundle`, `npm run smoke:all` (12 estimator
-  contract groups, 22 inference contracts, core/estimator/edge smokes), `npm run smoke:recycle`
-  and `npm run test:maintenance` (103 Node tests, registry check, package-doc test) all pass
-  on Node 24 with R 4.5.2.
-- `claude plugin validate --strict` passes for both manifests; `install.sh` was tested with
-  scratch home directories.
+On 2026-12-10:
+
+- `npm run build`, `npm test` (137 tests), `npm run bundle`, `npm run smoke:recycle` and
+  `npm run test:maintenance` (124 Node tests, registry check, package-doc test) pass on
+  Node 24 with R 4.5.2, as do `node --test scripts/*.test.mjs` (104 tests) and the
+  workflow's 20 tests.
+- A fresh clone passes every step of CI's Node job on Node 22 and on Node 24, with R
+  holding only jsonlite as in CI. The replay integration suite then skips and names the
+  packages it needs.
+- `npm run smoke:all` (19 estimator contract groups, 39 inference contracts, 16 robustness
+  grid contracts, 6 guide recipe checks, core/estimator/edge smokes) passes on two R
+  libraries: the local one (did 2.3.0, HonestDiD 0.2.6) and the current CRAN releases
+  (did 2.5.1, HonestDiD 0.2.8, fixest 0.14.2).
+- The `mpdta` example was regenerated with the current CRAN releases; its replay reran with
+  R alone and matched on all 13 steps, text as well as numbers.
+- `claude plugin validate --strict` passes for both manifests; `./install.sh --check` is
+  tested with scratch home directories; the Markdown link check passes on 80 files.
 
 ### Known Limitations
 
 - The real-data audits (`validate:real`, the MCP matrix and the skill recipe audit) need the
   six DID Examples datasets, which are not in the repository; they were not re-run for
-  2.1.0. The new negative-weight severity bands have not met real data, so expected TWFE
-  severities may need widening.
+  2.1.0 or 2.2.0. The new negative-weight severity bands have not met real data, so expected
+  TWFE severities may need widening.
+- HonestDiD holds the event-time weights fixed. With few treated clusters the cohort shares
+  are uncertain, and the breakdown value can overstate robustness (on `mpdta` by state, a
+  standard error of 0.0096 against `did`'s 0.0171). The tool notes this; it does not
+  correct it.
+- Below 10 treated clusters the tools warn, but offer no wild cluster bootstrap or
+  randomization inference.
+- The workflow's replay export and its R-fallback rules (assignment level, overall-ATT
+  weights) are tested with mocked agents only.
 - `staggered` must fix CRAN check problems by 2027-01-09 or be archived; CI installs it
   from CRAN.
 - contdid and triplediff are documented but not installed locally.
@@ -166,15 +245,16 @@ three coordinated parts:
   after a plugin install.
 - `HonestDiD_quick_start.md` still relies on `HonestDiD:::sunab_beta_vcv`.
 - `pretrends` and `synthdid` remain GitHub-only packages.
-- Some advanced-method workflows remain code-generation only; use MCP tools for covered
-  `did_*` workflow steps and fall back to step-guide R code outside that surface.
-- `etwfe`, `gsynth`, `synthdid`, and `YatchewTest` remain outside the defended P0 audit path.
+- Which methods a tool runs and tests, and which are code generation only, is in the
+  support ledger, [`skill/METHOD_MATRIX.md`](skill/METHOD_MATRIX.md).
 
 ### Next Work
 
-- Work through the [adoption review](docs/maintenance/adoption-review-2026-12-09.md):
-  install path, a replay export, the `mpdta` example's estimands and clustering, and
-  distribution.
+- Remaining [adoption review](docs/maintenance/adoption-review-2026-12-09.md) items:
+  distribution (drafts in `docs/maintenance/listings-2026-12.md`; the npm package for the
+  MCP Registry must ship the R files), a cheaper default run (one primary estimator plus a
+  justified comparison, Bacon optional), a validation report page, pilot users, and a
+  plugin install tested on a clean machine.
 - Re-run the real-data audits with the datasets, then refresh
   `skill/references/package-versions.md`.
 - Keep `skill/METHOD_MATRIX.md`, `skill/SKILL.md`, and MCP tool registration in sync

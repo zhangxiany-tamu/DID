@@ -180,6 +180,29 @@ async function callTool(name, args) {
     if (!("cs_est" in firstRow) || !("sa_est" in firstRow))
       throw new Error("comparison table row missing cs_est or sa_est");
 
+    // 7b. Robustness grid around the CS specification (creates no handle)
+    const gridPayload = await callTool("did_robustness", {
+      panel_id: "panel_1",
+      outcome_var: "lemp",
+      vary: ["control_group", "cluster"],
+    });
+    const gridBase = gridPayload.rows?.[0];
+    console.log(
+      "OK did_robustness:",
+      `rows=${gridPayload.rows?.length} base_att=${gridBase?.att?.toFixed(4)} ` +
+        `statuses=${gridPayload.rows?.map((r) => r.status).join(",")}`,
+    );
+    if (gridBase?.status !== "ok" || Math.abs(gridBase.att - csPayload.overall.att) > 1e-10)
+      throw new Error(`grid base row should equal the cs estimate (${gridBase?.att} vs ${csPayload.overall.att})`);
+    if (gridPayload.rows.length !== 3 || gridPayload.summary?.n_rows !== 3)
+      throw new Error(`expected 3 grid rows, got ${gridPayload.rows?.length}`);
+    // Neither the comparison group nor the clustering changes the treated cohorts.
+    const okRows = gridPayload.rows.filter((r) => r.status === "ok");
+    if (!okRows.every((r) => r.same_target === true) || gridPayload.summary.same_target?.n !== okRows.length)
+      throw new Error("expected every grid row that ran to keep the base's target");
+    if (!String(gridPayload.notes?.[0]).includes("specification searching"))
+      throw new Error("expected the first grid note to warn against specification searching");
+
     // 8. Extract event study from CS estimate
     const esPayload = await callTool("did_extract_event_study", {
       estimate_id: csPayload.handle,
@@ -218,9 +241,12 @@ async function callTool(name, args) {
       throw new Error("expected n_pre > 0");
     if (typeof honestRes.n_post !== "number" || honestRes.n_post === 0)
       throw new Error("expected n_post > 0");
-    // Default target is the average of the post-period effects.
-    if (honestRes.target !== "post_average")
-      throw new Error(`expected default target post_average, got ${honestRes.target}`);
+    // Default target is the overall ATT: the post-period effects weighted by the
+    // treated units at each event time, from the composition the estimate recorded.
+    if (honestRes.target !== "overall_att")
+      throw new Error(`expected default target overall_att, got ${honestRes.target}`);
+    if (!Number.isFinite(honestRes.target_estimate))
+      throw new Error(`expected a finite target_estimate, got ${honestRes.target_estimate}`);
     const lVecSum = (honestRes.l_vec ?? []).reduce((sum, x) => sum + x, 0);
     if (honestRes.l_vec?.length !== honestRes.n_post || Math.abs(lVecSum - 1) > 1e-8)
       throw new Error(`l_vec must have n_post entries summing to 1, got ${JSON.stringify(honestRes.l_vec)}`);
@@ -244,7 +270,11 @@ async function callTool(name, args) {
     for (const s of powerRes.detectable_slopes) {
       if (typeof s.slope !== "number" || !isFinite(s.slope))
         throw new Error(`expected finite slope for power ${s.target_power}, got ${s.slope}`);
+      if (!Number.isFinite(s.implied_bias) || !Number.isFinite(s.bias_ratio))
+        throw new Error(`expected finite implied_bias and bias_ratio at power ${s.target_power}`);
     }
+    if (powerRes.target?.target !== "overall_att")
+      throw new Error(`expected the power target to follow HonestDiD's default, got ${powerRes.target?.target}`);
 
     // 11. Diagnose TWFE (Step 2) on the original panel
     const diagRes = await callTool("did_diagnose_twfe", {

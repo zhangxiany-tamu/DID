@@ -2,8 +2,11 @@
 // Test support: real R workers (base R + jsonlite only)
 // ============================================================================
 // Tests that need R run unless DID_MCP_SKIP_R_TESTS=1 is set; a missing R
-// then fails loudly instead of being skipped by accident.
+// then fails loudly instead of being skipped by accident. A suite that also
+// needs estimation packages skips, naming them, where R cannot load them
+// (missingRPackages).
 
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +16,26 @@ export const SKIP_R_TESTS = process.env.DID_MCP_SKIP_R_TESTS === "1";
 /** Generous per-test budget for tests that spawn R processes. */
 export const R_TEST_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 50;
+const MISSING_MARK = "MISSING:";
+
+/**
+ * The packages in `packages` that R cannot load. A suite that runs estimators
+ * needs more than jsonlite, and CI's Node jobs install only jsonlite, so such a
+ * suite skips where its packages are missing and names them. A missing R still
+ * fails loudly: the check itself runs R.
+ */
+export function missingRPackages(packages: readonly string[]): string[] {
+  if (SKIP_R_TESTS) return [];
+  const names = packages.map((name) => JSON.stringify(name)).join(", ");
+  // paste0() with no missing package would still return the bare mark, so cat only a non-empty set.
+  const script = `p <- c(${names}); m <- p[!vapply(p, requireNamespace, NA, quietly = TRUE)]; ` +
+    `if (length(m) > 0L) cat(paste0("${MISSING_MARK}", m), sep = "\\n")`;
+  const output = execFileSync(R_PATH, ["-e", script], { encoding: "utf-8", timeout: R_TEST_TIMEOUT_MS });
+  return output.split("\n")
+    .filter((line) => line.startsWith(MISSING_MARK))
+    .map((line) => line.slice(MISSING_MARK.length).trim())
+    .filter((name) => name.length > 0);
+}
 
 /**
  * Wraps bridge.R with two test methods: test_sleep (params: seconds) for

@@ -1,0 +1,48 @@
+{
+  "handle": "twfe_diagnostic_1",
+  "source_panel": "panel_1",
+  "bacon": {
+    "forbidden_weight_pct": 5.39242281888076,
+    "severity": "MINIMAL",
+    "overall_estimate": -0.0365489366740661,
+    "n_pairs": 9,
+    "by_type": [
+      {
+        "type": "Earlier vs Later Treated",
+        "total_weight": 0.083301353729704,
+        "mean_estimate": -0.0393943086679942,
+        "n_pairs": 3
+      },
+      {
+        "type": "Later vs Earlier Treated",
+        "total_weight": 0.0539242281888076,
+        "mean_estimate": 0.0150858493826351,
+        "n_pairs": 3
+      },
+      {
+        "type": "Treated vs Untreated",
+        "total_weight": 0.862774418081488,
+        "mean_estimate": -0.0484750689973052,
+        "n_pairs": 3
+      }
+    ]
+  },
+  "weights": {
+    "negative_weight_pct": 1.06205235140983,
+    "negative_weight_sum": 0.0108510103349258,
+    "negative_cell_share_pct": 6.87285223367698,
+    "sensitivity_ratio": 2.26172276252899,
+    "severity": "MILD",
+    "n_positive": 271,
+    "n_negative": 20,
+    "sum_positive": 1.01085101033492,
+    "sum_negative": -0.0108510103349258,
+    "beta": -0.0365489366740671,
+    "sensibility": 0.0826635620219684,
+    "type": "feTR"
+  },
+  "overall_severity": "MILD",
+  "recommendation": "Report TWFE alongside at least one robust estimator (CS) as a robustness check.",
+  "treat_col_used": ".did_twfe_treat",
+  "n_monotonicity_violations": 0
+}

@@ -1,0 +1,106 @@
+{
+  "description": "Path scrubbing cases shared by spec.test.ts (scrubPaths) and test-inference-contracts.R (replay_scrub_text): both implementations must agree. `folders` lists known local folders.",
+  "cases": [
+    {
+      "input": "/tmp/data/panel.csv",
+      "expected": "panel.csv"
+    },
+    {
+      "input": "read C:\\Users\\me\\panel.csv and/or 1/2 ATT/SE",
+      "expected": "read panel.csv and/or 1/2 ATT/SE"
+    },
+    {
+      "input": "/Volumes/Data Drive/proj/x.csv",
+      "expected": "x.csv"
+    },
+    {
+      "input": "/home/u/tmp/x.csv",
+      "expected": "x.csv"
+    },
+    {
+      "input": "Loaded /Users/me/My Drive/DID/d.csv (n = 2500); see ATT/SE",
+      "expected": "Loaded d.csv (n = 2500); see ATT/SE"
+    },
+    {
+      "input": "copy /a/x.csv to /b/y.csv",
+      "expected": "copy x.csv to y.csv"
+    },
+    {
+      "input": "https://example.com/a/b",
+      "expected": "https://example.com/a/b"
+    },
+    {
+      "input": "saved plots to ~/out/plots and the report",
+      "expected": "saved plots to plots and the report"
+    },
+    {
+      "input": "and/or 1/2, ATT / SE",
+      "expected": "and/or 1/2, ATT / SE"
+    },
+    {
+      "input": "\\\\server\\share\\x.csv",
+      "expected": "x.csv"
+    },
+    {
+      "input": "did-mcp-plots/plot_1.png",
+      "expected": "did-mcp-plots/plot_1.png"
+    },
+    {
+      "input": "",
+      "expected": ""
+    },
+    {
+      "input": "/Users/me/Google Drive Shared/DID/x.csv",
+      "expected": "Google Drive Shared/DID/x.csv"
+    },
+    {
+      "input": "/Users/me/Google Drive Shared/DID/x.csv",
+      "folders": [
+        "/Users/me/Google Drive Shared/"
+      ],
+      "expected": "x.csv"
+    },
+    {
+      "input": "wrote to /Users/me/Google Drive Shared today",
+      "folders": [
+        "/Users/me/Google Drive Shared"
+      ],
+      "expected": "wrote to Google Drive Shared today"
+    },
+    {
+      "input": "wrote abc/tmp/x.csv",
+      "folders": [
+        "/tmp"
+      ],
+      "expected": "wrote abc/tmp/x.csv"
+    },
+    {
+      "input": "see (/tmp/out/report_1.md).",
+      "expected": "see (report_1.md)."
+    },
+    {
+      "input": "/tmp/a\u00a0b/c.csv",
+      "expected": "c.csv"
+    },
+    {
+      "input": "see /tmp/x.csv\u2028/y/z.csv",
+      "expected": "see z.csv"
+    },
+    {
+      "input": "saved /Users/me/Desktop/shot\u202f1.png today",
+      "expected": "saved shot\u202f1.png today"
+    },
+    {
+      "input": "/tmp/x\u00a0/y",
+      "expected": "y"
+    },
+    {
+      "input": "/tmp/x\u000b/y",
+      "expected": "x\u000by"
+    },
+    {
+      "input": "a\t/tmp/x.csv\nb",
+      "expected": "a\tx.csv\nb"
+    }
+  ]
+}

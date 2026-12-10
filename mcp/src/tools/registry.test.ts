@@ -23,6 +23,7 @@ const EXPECTED_TOOL_NAMES = [
   "did_plot_rollout",
   "did_estimate",
   "did_compare_estimators",
+  "did_robustness",
   "did_extract_event_study",
   "did_honest_sensitivity",
   "did_power_analysis",
@@ -30,6 +31,7 @@ const EXPECTED_TOOL_NAMES = [
   "did_plot",
   "did_drdid",
   "did_report",
+  "did_export_replay",
 ];
 
 function setup(env: Record<string, string> = {}) {
@@ -46,7 +48,7 @@ function payload(result: DidToolResult): Record<string, unknown> {
 }
 
 describe("tool list", () => {
-  it("lists the 16 tools in the documented order", () => {
+  it("lists the 18 tools in the documented order", () => {
     const { registry } = setup();
     expect(registry.names).toEqual(EXPECTED_TOOL_NAMES);
     expect(registry.list().map((tool) => tool.name)).toEqual(EXPECTED_TOOL_NAMES);
@@ -61,10 +63,10 @@ describe("tool list", () => {
     }
   });
 
-  it("marks only did_ping and did_check_panel read-only", () => {
+  it("marks only did_ping, did_check_panel and did_robustness read-only", () => {
     const { registry } = setup();
     const readOnly = registry.list().filter((tool) => tool.annotations.readOnlyHint);
-    expect(readOnly.map((tool) => tool.name)).toEqual(["did_ping", "did_check_panel"]);
+    expect(readOnly.map((tool) => tool.name)).toEqual(["did_ping", "did_check_panel", "did_robustness"]);
     const session = registry.list().find((tool) => tool.name === "did_session");
     expect(session?.annotations.destructiveHint).toBe(true);
   });
@@ -75,7 +77,10 @@ describe("tool list", () => {
       registry.list().find((tool) => tool.name === name)?.inputSchema.properties as Record<string, Record<string, unknown>>;
     expect(props("did_estimate").base_period).toMatchObject({ enum: ["universal", "varying"], default: "universal" });
     expect(props("did_estimate").seed).toMatchObject({ type: "integer" });
-    expect(props("did_honest_sensitivity").target).toMatchObject({ default: "post_average" });
+    // No schema default: R picks overall_att when the event study records its composition.
+    expect(props("did_honest_sensitivity").target).toMatchObject({ enum: ["overall_att", "post_average", "first_post"] });
+    expect(props("did_honest_sensitivity").target).not.toHaveProperty("default");
+    expect(props("did_power_analysis").target).toMatchObject({ enum: ["overall_att", "post_average", "first_post"] });
     expect(props("did_honest_sensitivity").l_vec).toMatchObject({ type: "array" });
     expect(props("did_honest_sensitivity").refine_breakdown).toMatchObject({ type: "boolean", default: true });
     expect(props("did_power_analysis").alpha).toBeUndefined();

@@ -14,7 +14,7 @@ helpers, maintainer docs, and package docs remain inside `skill/`.
   skill routes agents to the step guides under `references/` and emits R code
   for users to run locally.
 - **Tool-aware path**: when the companion `did-mcp` server is registered, agents
-  should use the 16 `did_*` tools for covered workflow steps and fall back to R
+  should use the `did_*` tools for covered workflow steps and fall back to R
   code only for capabilities outside the tool surface.
 
 The skill does not call MCP directly; the MCP client exposes the tools. See

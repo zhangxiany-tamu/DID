@@ -59,7 +59,7 @@ test("argumentProblems names unknown and missing arguments", () => {
 test("tool calls return parsed payloads and persisted results are read from disk", async () => {
   await withClient("persist-on=did_ping", async (client) => {
     const tools = await client.listTools();
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 18);
     assert.deepEqual(await client.callTool("did_ping", { echo: "hi" }), { pong: true, echo: "hi" });
     const status = await client.callTool("did_session", { action: "status" });
     assert.equal(status.pool.activeWorkerId, "worker_1");

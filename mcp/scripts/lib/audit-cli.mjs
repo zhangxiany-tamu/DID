@@ -75,7 +75,7 @@ export function parseAuditArgs(argv, env = process.env) {
 export function usage(script) {
   return `Usage: node scripts/${script} [options]
 
-Runs all 16 did_* tools on each DID Examples dataset and scores them against
+Runs every did_* tool on each DID Examples dataset and scores them against
 the shared benchmark table (scripts/did-examples-lib.mjs).
 
   --examples-dir PATH  DID Examples folder (default: $${EXAMPLES_DIR_ENV}, else

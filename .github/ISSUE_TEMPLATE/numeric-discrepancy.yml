@@ -1,0 +1,110 @@
+name: Numeric discrepancy
+description: An estimate differs from calling the R package directly.
+title: "[Numeric]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when a `did_*` tool, a skill recipe or a `did-pipeline` run gives a
+        number (estimate, standard error, interval or bound) that differs from the R
+        package called directly with the same options.
+
+        **Never paste confidential, restricted or personal data**, not even a few rows or a
+        screenshot. Reproduce the difference on a package's built-in dataset, such as
+        `did::mpdta`, or on a short simulation.
+
+        Check these defaults first:
+        - Callaway–Sant'Anna event studies use `base_period = "universal"`; `did::att_gt`
+          defaults to `"varying"`.
+        - `did_honest_sensitivity` bounds the overall ATT and keeps at most five pre- and
+          five post-periods; HonestDiD itself bounds the first post-period effect.
+        - Standard errors cluster on `cluster_var`, which the skill and the workflow set to
+          the level where treatment was assigned.
+        - Always-treated units are dropped, and bootstrap results depend on the seed.
+  - type: dropdown
+    id: route
+    attributes:
+      label: Route
+      description: How the number was produced.
+      options:
+        - did-mcp tool
+        - Skill recipe (R code the agent wrote)
+        - did-pipeline workflow
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-was-run
+    attributes:
+      label: What was run
+      description: >-
+        The tool and its arguments, the R code the skill wrote, or the workflow's args and
+        run folder.
+      placeholder: |
+        did_estimate {"panel_id": "panel_1", "estimator": "cs", "cluster_var": "state"}
+    validations:
+      required: true
+  - type: textarea
+    id: result-obtained
+    attributes:
+      label: Result obtained
+      description: The number as returned, with the part of the output around it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: direct-call
+    attributes:
+      label: Direct package call and its result
+      description: >-
+        R code that calls the package directly with the same options, and what it printed.
+      placeholder: |
+        library(did)
+        out <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
+                      gname = "first.treat", data = mpdta, base_period = "universal")
+        aggte(out, type = "simple")
+      render: r
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: >-
+        The did-analysis version (the `version` in `.claude-plugin/plugin.json` or
+        `mcp/package.json`, or `git rev-parse --short HEAD`), then R and the package
+        versions: the `r_version` and `package_provenance` fields of `did_ping`, or
+        `sessionInfo()` after loading the packages.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Data
+      description: >-
+        The data that show the difference. Prefer a package's built-in dataset, such as
+        `did::mpdta`, or a short simulation in R, and describe the panel: units, periods,
+        treatment cohorts, never-treated units. **Never paste or attach confidential or
+        restricted data.**
+      placeholder: did::mpdta, with state = countyreal %/% 1000
+    validations:
+      required: true
+  - type: textarea
+    id: replay
+    attributes:
+      label: Replay folder or analysis.R
+      description: >-
+        If there is one. After a did-mcp run, `did_export_replay` writes a replay folder.
+        Attach it as a zip without its `data/` folder, unless the data are public, or paste
+        its `analysis.R`.
+    validations:
+      required: false
+  - type: checkboxes
+    id: data-check
+    attributes:
+      label: Data check
+      options:
+        - label: This issue contains no confidential, restricted or personal data.
+          required: true

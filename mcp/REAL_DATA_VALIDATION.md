@@ -45,8 +45,8 @@ comma-separated), `--server PATH` (or `DID_MCP_SERVER`) and `--help`. Set
 
 ## What Is Scored
 
-Every dataset runs all 16 `did_*` tools; each tool is one PASS/FAIL cell. The
-expectations come from the single benchmark table `EXAMPLE_BENCHMARKS` in
+Every dataset runs every `did_*` tool, including `did_export_replay`; each tool is one
+PASS/FAIL cell. The expectations come from the single benchmark table `EXAMPLE_BENCHMARKS` in
 `scripts/did-examples-lib.mjs`, scored by `scripts/audit-results.mjs`; the skill
 fallback audit (`skill/scripts/audit-skill-recipes.mjs`) uses the same table,
 scorers and settings (`AUDIT_SETTINGS`):
@@ -59,7 +59,9 @@ scorers and settings (`AUDIT_SETTINGS`):
 - Step 3: all five estimators return a finite overall ATT (the only allowed
   failure is Sun-Abraham on bank deregulation); the CS overall ATT
   (`aggte(type = "simple")`, universal base period) meets the dataset's range
-  and confidence-interval expectation.
+  and confidence-interval expectation. `did_robustness` varies the CS comparison group,
+  anticipation and the clustering level around that estimate: its base row must equal
+  the CS estimate, and every row that did not run must give a reason.
 - Step 4: a detectable slope for target powers 0.5 and 0.8.
 - Step 5: HonestDiD relative magnitudes on the SA event study, target
   `post_average` (first five post periods, at most five pre periods),

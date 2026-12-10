@@ -1,0 +1,27 @@
+{
+  "handle": "design_profile_1",
+  "timing": "STAGGERED",
+  "route": "STAGGERED",
+  "n_units": 500,
+  "n_periods": 5,
+  "n_cohorts": 3,
+  "is_balanced": true,
+  "is_absorbing": true,
+  "ever_treated": 191,
+  "never_treated": 309,
+  "has_never_treated": true,
+  "has_comparison_group": true,
+  "cohort_dates": [
+    2004,
+    2006,
+    2007
+  ],
+  "assignment_levels": [
+    {
+      "var": "state",
+      "n_groups": 29,
+      "n_treated_groups": 13
+    }
+  ],
+  "assignment_note": "Treatment timing is constant within state (29 groups, 13 treated). If treatment was assigned by state, cluster by it (cluster_var = \"state\"); clustering by unit would understate uncertainty."
+}

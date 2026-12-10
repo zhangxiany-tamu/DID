@@ -1,0 +1,101 @@
+{
+  "handle": "honest_result_1",
+  "source_event_study": "event_study_1",
+  "method": "relative_magnitudes",
+  "m_column": "Mbar",
+  "reference_period": -1,
+  "n_pre": 3,
+  "n_post": 4,
+  "robust": [
+    {
+      "lb": -0.0583259409279148,
+      "ub": -0.0213669288547807,
+      "method": "C-LF",
+      "Delta": "DeltaRM",
+      "Mbar": 0
+    },
+    {
+      "lb": -0.0972099015465246,
+      "ub": 0.00943224787283109,
+      "method": "C-LF",
+      "Delta": "DeltaRM",
+      "Mbar": 0.5
+    },
+    {
+      "lb": -0.143408666637942,
+      "ub": 0.0552460232551536,
+      "method": "C-LF",
+      "Delta": "DeltaRM",
+      "Mbar": 1
+    },
+    {
+      "lb": -0.19037741114755,
+      "ub": 0.102214767764762,
+      "method": "C-LF",
+      "Delta": "DeltaRM",
+      "Mbar": 1.5
+    },
+    {
+      "lb": -0.192302359693026,
+      "ub": 0.149568501983465,
+      "method": "C-LF",
+      "Delta": "DeltaRM",
+      "Mbar": 2
+    }
+  ],
+  "original": {
+    "lb": -0.0586089105800633,
+    "ub": -0.0209183406660235,
+    "method": "Original",
+    "Delta": "NA"
+  },
+  "target": "overall_att",
+  "target_label": "overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)",
+  "target_estimate": -0.0397636256230434,
+  "target_se": 0.0096151179846513,
+  "l_vec": [
+    0.656357388316151,
+    0.206185567010309,
+    0.0687285223367698,
+    0.0687285223367698
+  ],
+  "significant_original": true,
+  "breakdown_M": 0.390625,
+  "breakdown_censored": false,
+  "notes": [
+    "The target uses event times that rest on fewer than 10 treated clusters of state (e = 1: 4; e = 2: 1; e = 3: 1); the robust intervals inherit their standard errors, which can be too small.",
+    "HonestDiD treats the event-time weights as fixed: its original CI uses a standard error of 0.00962 for the overall ATT, while the estimator's own standard error, which also reflects uncertainty in the cohort shares, is 0.0171. The robust intervals are narrower to a similar degree, so the breakdown value may overstate robustness."
+  ],
+  "breakdown_refinement": [
+    {
+      "M": 0.25,
+      "lb": -0.0756504778371964,
+      "ub": -0.0105872170001165
+    },
+    {
+      "M": 0.375,
+      "lb": -0.0860451999827654,
+      "ub": -0.00134746398183302
+    },
+    {
+      "M": 0.4375,
+      "lb": -0.0914350559100974,
+      "ub": 0.00404239194549905
+    },
+    {
+      "M": 0.40625,
+      "lb": -0.0887401279464314,
+      "ub": 0.00134746398183302
+    },
+    {
+      "M": 0.390625,
+      "lb": -0.0875851588191459,
+      "ub": -0.000192494854547559
+    },
+    {
+      "M": 0.3984375,
+      "lb": -0.0879701485282411,
+      "ub": 0.000577484563642733
+    }
+  ]
+}

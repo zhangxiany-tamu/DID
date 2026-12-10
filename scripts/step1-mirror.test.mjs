@@ -40,7 +40,7 @@ function functionSource(relPath, name) {
 // ## Mirrored functions
 
 const MIRRORS = [
-  ["mcp/r/step1_profile.R", ["profile_did_design"]],
+  ["mcp/r/step1_profile.R", ["profile_did_design", "assignment_levels", "assignment_level_note"]],
   ["mcp/r/step1_checks.R", [
     "check_panel_uniqueness",
     "check_timing_consistency",

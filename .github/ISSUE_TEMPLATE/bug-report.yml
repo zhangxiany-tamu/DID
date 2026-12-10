@@ -1,0 +1,57 @@
+name: Bug report
+description: Something else does not work as documented.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a number that differs from the R package, use the numeric discrepancy form. For
+        a failed setup, use the install problem form. Never paste confidential, restricted
+        or personal data.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - Skill (did-analysis)
+        - Server (did-mcp)
+        - Workflow (did-pipeline)
+        - Plugin
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        The prompt, tool call or command. If data are involved, use public data such as
+        `did::mpdta`.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: did-analysis version
+      description: >-
+        The `version` in `.claude-plugin/plugin.json` or `mcp/package.json`, or
+        `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output
+      description: Error messages or logs, if any.
+      render: text
+    validations:
+      required: false

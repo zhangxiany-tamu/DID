@@ -28,6 +28,8 @@ OUTPUT_DIR_ENV       <- "DID_MCP_OUTPUT_DIR"
 
 .object_store     <- new.env(parent = emptyenv())
 .persist_failures <- new.env(parent = emptyenv())
+.store_scope      <- new.env(parent = emptyenv())
+.store_scope$memory_only <- FALSE
 
 is_valid_handle_id <- function(id) {
   is.character(id) && length(id) == 1L && !is.na(id) && grepl(HANDLE_ID_PATTERN, id)
@@ -53,7 +55,7 @@ set_persist_failure <- function(id, failed) {
 # failure is recorded and the bridge reports it as `persistFailed`, so the
 # pool treats the handle as lost-on-restart instead of promising a restore.
 persist_object <- function(id, obj, dir = object_session_dir()) {
-  if (is.null(dir)) return(invisible(TRUE))
+  if (is.null(dir) || isTRUE(.store_scope$memory_only)) return(invisible(TRUE))
   path <- object_file_path(dir, id)
   tmp <- paste0(path, OBJECT_TMP_EXT)
   log_warning <- function(w) {
@@ -72,6 +74,17 @@ persist_object <- function(id, obj, dir = object_session_dir()) {
   })
   set_persist_failure(id, !ok)
   invisible(ok)
+}
+
+# Evaluates `expr` with store_object() keeping objects in memory only. For
+# scratch objects a handler drops before it returns (did_robustness rows):
+# no replacement worker will restore them, so writing each one to disk is
+# wasted time on large fits.
+with_memory_only_store <- function(expr) {
+  previous <- .store_scope$memory_only
+  .store_scope$memory_only <- TRUE
+  on.exit(.store_scope$memory_only <- previous, add = TRUE)
+  expr
 }
 
 store_object <- function(id, obj) {

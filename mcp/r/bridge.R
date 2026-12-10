@@ -52,7 +52,7 @@ for (module in c("package_provenance.R", "object_store.R",
                  "step1_load_panel.R", "step1_checks.R", "step1_profile.R",
                  "step1_recode.R", "step1_plots.R",
                  "step3_common.R", "step3_estimators.R", "step3_extractors.R",
-                 "step3_dispatch.R", "step4_power.R", "step5_sensitivity.R",
+                 "step3_dispatch.R", "step3_robustness.R", "step4_power.R", "step5_sensitivity.R",
                  "step45_dispatch.R", "step2_twfe.R", "step2_dispatch.R",
                  "step6_plot.R", "step6_drdid.R", "step6_report.R")) {
   source(file.path(BRIDGE_DIR, module))
@@ -167,6 +167,18 @@ run_with_capture <- function(id, body_fn, warning_filter = NULL) {
 
 # ## Dispatch
 
+# Runs a handler whose numbers depend on random draws under a fixed seed (the
+# request's `seed`, else the documented default) and reports the seed as
+# `seed_used`. pretrends computes power with mvtnorm::pmvnorm, a randomized
+# integral: unseeded, two runs differ in the fourth digit, and a replay export
+# could not reproduce the numbers. The caller's RNG state is restored.
+dispatch_seeded <- function(id, params, handler) {
+  seed <- resolve_seed(params)
+  resp <- with_seed(seed, handler(id, params))
+  if (is.list(resp$result)) resp$result$seed_used <- seed
+  resp
+}
+
 route_method <- function(id, method, params) {
   switch(method,
     "ping"                  = dispatch_ping(id, params),
@@ -180,9 +192,10 @@ route_method <- function(id, method, params) {
     "recode_never_treated"  = dispatch_recode_never_treated(id, params),
     "estimate"              = dispatch_estimate(id, params),
     "compare_estimators"    = dispatch_compare_estimators(id, params),
+    "robustness"            = dispatch_robustness(id, params),
     "extract_event_study"   = dispatch_extract_event_study(id, params),
     "honest_sensitivity"    = dispatch_honest_sensitivity(id, params),
-    "power_analysis"        = dispatch_power_analysis(id, params),
+    "power_analysis"        = dispatch_seeded(id, params, dispatch_power_analysis),
     "diagnose_twfe"         = dispatch_diagnose_twfe(id, params),
     "plot"                  = dispatch_plot(id, params),
     "drdid"                 = dispatch_drdid(id, params),
@@ -231,6 +244,7 @@ dispatch_ping <- function(id, params) {
       r_version = paste(R.version$major, R.version$minor, sep = "."),
       r_platform = R.version$platform,
       package_provenance = did_runtime_provenance(),
+      setup = did_runtime_setup(),
       jsonlite_version = as.character(packageVersion("jsonlite")),
       echo = params$echo %||% "",
       bridge_pid = Sys.getpid()

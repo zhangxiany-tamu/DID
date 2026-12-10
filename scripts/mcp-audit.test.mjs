@@ -71,7 +71,7 @@ test("the CLI exits 2 on a usage error and 0 for --help", () => {
 
 // ## Full runs against the fake server
 
-test("a clean run passes all 16 tools on all six datasets with the shared estimand settings", async () => {
+test("a clean run passes every tool on all six datasets with the shared estimand settings", async () => {
   const { report, exitCode, calls, markdown } = await audit();
   assert.equal(exitCode, 0, JSON.stringify(report.outcome.failures.slice(0, 3)));
   assert.equal(report.status, "complete");
@@ -146,7 +146,7 @@ test("a crash mid-run keeps earlier cells, fails the rest promptly and moves on 
   for (const result of report.results) {
     assert.equal(result.cells.did_extract_event_study.status, "PASS");
     assert.match(result.cells.did_power_analysis.detail, /exited with code 3/);
-    for (const tool of ["did_honest_sensitivity", "did_plot", "did_drdid", "did_report"]) {
+    for (const tool of ["did_honest_sensitivity", "did_plot", "did_drdid", "did_report", "did_export_replay"]) {
       assert.equal(result.cells[tool].status, "FAIL", tool);
     }
   }

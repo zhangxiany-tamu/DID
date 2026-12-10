@@ -1,0 +1,24 @@
+{
+  "handle": "panel_1",
+  "file_path": "mpdta.csv",
+  "n_obs": 2500,
+  "n_units": 500,
+  "n_periods": 5,
+  "columns": [
+    "year",
+    "countyreal",
+    "lpop",
+    "lemp",
+    "first.treat",
+    "treat",
+    "state"
+  ],
+  "schema": {
+    "id_var": "countyreal",
+    "time_var": "year",
+    "treat_timing_var": "first.treat",
+    "outcome_var": "lemp"
+  },
+  "id_encoded": false,
+  "id_map_size": 0
+}

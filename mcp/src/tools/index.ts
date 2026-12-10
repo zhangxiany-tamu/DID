@@ -14,6 +14,7 @@ import { didRecodeNeverTreatedTool } from "./didRecodeNeverTreated.js";
 import { didPlotRolloutTool } from "./didPlotRollout.js";
 import { didEstimateTool } from "./didEstimate.js";
 import { didCompareEstimatorsTool } from "./didCompareEstimators.js";
+import { didRobustnessTool } from "./didRobustness.js";
 import { didExtractEventStudyTool } from "./didExtractEventStudy.js";
 import { didHonestSensitivityTool } from "./didHonestSensitivity.js";
 import { didPowerAnalysisTool } from "./didPowerAnalysis.js";
@@ -21,6 +22,7 @@ import { didDiagnoseTwfeTool } from "./didDiagnoseTwfe.js";
 import { didPlotTool } from "./didPlot.js";
 import { didDrdidTool } from "./didDrdid.js";
 import { didReportTool } from "./didReport.js";
+import { didExportReplayTool } from "./didExportReplay.js";
 
 export const DID_TOOLS: readonly ToolDefinition[] = [
   didPingTool,
@@ -32,6 +34,7 @@ export const DID_TOOLS: readonly ToolDefinition[] = [
   didPlotRolloutTool,
   didEstimateTool,
   didCompareEstimatorsTool,
+  didRobustnessTool,
   didExtractEventStudyTool,
   didHonestSensitivityTool,
   didPowerAnalysisTool,
@@ -39,4 +42,5 @@ export const DID_TOOLS: readonly ToolDefinition[] = [
   didPlotTool,
   didDrdidTool,
   didReportTool,
+  didExportReplayTool,
 ];
