@@ -31,7 +31,9 @@ Two breaking changes, both under Changed. Upgrade steps:
   It refuses to overwrite a folder it did not write, and on overwrite removes only its own
   files. On the MCP path the workflow exports one to `<runDir>/replay` and checks that the
   exported primary estimate is the one its report uses. The folder includes
-  `specifications.md`, a table of every specification the session estimated.
+  `specifications.md`, a table of every specification the session estimated. Continuous
+  integration exports a `did::mpdta` session and reruns it on Linux with the current CRAN
+  releases.
 - `did_robustness` (the 18th tool) reruns the main specification with one choice changed
   per row: the other estimators; for `cs` the comparison group, anticipation and estimation
   method; without covariates; unit or assignment-level clustering; and, on request, the

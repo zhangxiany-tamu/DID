@@ -92,6 +92,8 @@ function maxRelativeDifference(a: unknown, b: unknown): number {
 // The session estimates with did, runs the power analysis with pretrends and
 // bounds with HonestDiD. CI's Node jobs install only jsonlite, so the suite
 // skips there and says why; it runs wherever these packages are installed.
+// CI's R job runs it with DID_MCP_REQUIRE_R_PACKAGES=1, where a missing
+// package fails the suite instead.
 const MISSING_PACKAGES = missingRPackages(["did", "HonestDiD", "pretrends"]);
 const SUITE_NAME = MISSING_PACKAGES.length === 0
   ? "did_export_replay with real R"

@@ -208,13 +208,16 @@ three coordinated parts:
 
 On 2026-12-10:
 
-- `npm run build`, `npm test` (137 tests), `npm run bundle`, `npm run smoke:recycle` and
+- `npm run build`, `npm test` (139 tests), `npm run bundle`, `npm run smoke:recycle` and
   `npm run test:maintenance` (124 Node tests, registry check, package-doc test) pass on
   Node 24 with R 4.5.2, as do `node --test scripts/*.test.mjs` (104 tests) and the
   workflow's 20 tests.
 - A fresh clone passes every step of CI's Node job on Node 22 and on Node 24, with R
   holding only jsonlite as in CI. The replay integration suite then skips and names the
   packages it needs.
+- CI's R job runs the replay integration suite with the current CRAN releases. There,
+  `DID_MCP_REQUIRE_R_PACKAGES=1` turns a missing package into a failure. The suite also passes
+  from a fresh clone with no build.
 - `npm run smoke:all` (19 estimator contract groups, 39 inference contracts, 16 robustness
   grid contracts, 6 guide recipe checks, core/estimator/edge smokes) passes on two R
   libraries: the local one (did 2.3.0, HonestDiD 0.2.6) and the current CRAN releases

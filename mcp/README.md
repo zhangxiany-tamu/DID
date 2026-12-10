@@ -418,7 +418,10 @@ markdown-only; agents without a Claude Code-style skill mechanism can still load
   fallback produce identical results.
 - Build: `npm run dev` (watch mode), `npm run build` (once), `npm run bundle` (plugin file).
 - Tests: `npm test` (vitest; set `DID_MCP_SKIP_R_TESTS=1` to skip the tests that start R) and
-  `npm run test:contracts` (R estimator and inference contracts). Fixtures: `did::mpdta` and
+  `npm run test:contracts` (R estimator and inference contracts). The replay integration test
+  (`src/replay/replay.integration.test.ts`) also needs did, HonestDiD and pretrends. Without
+  them it skips and names the missing packages. `DID_MCP_REQUIRE_R_PACKAGES=1` makes it fail
+  instead, as in CI's R job. Fixtures: `did::mpdta` and
   `create_did_example_data()` from `../skill/references/did-step-1-treatment-structure.md` —
   no external CSVs.
 - Smoke tests: `npm run smoke:all` covers the standard server path, all five estimators, and edge cases; `npm run smoke:recycle` forces an R worker recycle before nearly every tool call to verify handle persistence.

@@ -151,9 +151,13 @@ npm run smoke:all          # needs R: R contracts, step guide recipes, smoke tes
   the pull request; it matters most when R code, an estimator or a tool changes.
 - After a change to `.claude-plugin/`, run `claude plugin validate --strict .` from the
   repository root.
-- Continuous integration ([`checks.yml`](.github/workflows/checks.yml)) runs the build, the
-  unit tests, the maintenance and workflow tests, the package inventory check and the R
-  contracts on Node 22 and 24. The smoke tests run only locally.
+- Continuous integration ([`checks.yml`](.github/workflows/checks.yml)) has two parts.
+  - On Node 22 and 24 it runs the build, the unit tests, the maintenance and workflow tests
+    and the package inventory check. Its R has only jsonlite, so the replay integration test
+    skips there and names the packages it lacks.
+  - A Linux job with the current CRAN releases runs the R contracts and that replay test.
+    `DID_MCP_REQUIRE_R_PACKAGES=1` makes a missing package fail the test instead of skipping it.
+  - The smoke tests run only locally.
 - You do not need to run the real-data audits (`npm run validate:real`): they need six
   datasets that are not in the repository. See
   [`mcp/REAL_DATA_VALIDATION.md`](mcp/REAL_DATA_VALIDATION.md).
