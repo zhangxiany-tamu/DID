@@ -15,8 +15,16 @@ const PACKAGE_VERSION = (JSON.parse(readFileSync(join(MCP_DIR, "package.json"), 
 const BRIDGE = join(MCP_DIR, "r", "bridge.R");
 
 describe("server version", () => {
-  it("is the mcp/package.json version", () => {
-    expect(PACKAGE_VERSION).toBe("2.1.0");
+  it("is the mcp/package.json version, in step with the plugin, skill and citation", () => {
+    const repo = dirname(MCP_DIR);
+    const read = (...parts: string[]) => readFileSync(join(repo, ...parts), "utf-8");
+    const plugin = (JSON.parse(read(".claude-plugin", "plugin.json")) as { version: string }).version;
+    const skill = /^\s*version:\s*"([^"]+)"/m.exec(read("skill", "SKILL.md"))?.[1];
+    const citation = /^version:\s*(\S+)/m.exec(read("CITATION.cff"))?.[1];
+    expect(PACKAGE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect({ plugin, skill, citation }).toEqual({
+      plugin: PACKAGE_VERSION, skill: PACKAGE_VERSION, citation: PACKAGE_VERSION,
+    });
     expect(readServerVersion()).toBe(PACKAGE_VERSION);
     expect(SERVER_NAME).toBe("did-mcp");
   });

@@ -129,10 +129,11 @@ the event times:
   estimates period-to-period changes, and the MCP refuses such event studies
   in Steps 4 and 5.
 - **Covariance.** CS returns no covariance matrix; build it from the influence
-  function (`crossprod(IF) / n^2`; when clustering above the unit, average the
-  influence function within clusters and divide by G², as `did`'s clustered
-  bootstrap does). The diagonal `diag(se^2)` ignores correlations of about 0.5
-  to 0.7 on `mpdta` and made the post-average CI 32% too narrow. SA and did2s
+  function (`crossprod(IF) / n^2`; when clustering above the unit, sum the
+  influence function within clusters and divide by n², as `did` 2.5.0 and later
+  do; older `did` averages it within clusters and divides by G²). The diagonal
+  `diag(se^2)` ignores correlations of about 0.5 to 0.7 on `mpdta` and made the
+  post-average CI 32% too narrow. SA and did2s
   have full matrices; BJS and staggered report standard errors only, so their
   diagonal covariance must be flagged.
 - **Which event study.** Use CS or SA in Steps 4 and 5. The pre-period

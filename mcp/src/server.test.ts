@@ -5,12 +5,14 @@
 // which is not what MCP clients that just close stdin do).
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { R_PATH, R_TEST_TIMEOUT_MS, SKIP_R_TESTS, isPidAlive, waitFor } from "./test-support/rHarness.js";
 
 const MCP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+const PACKAGE_VERSION = (JSON.parse(readFileSync(join(MCP_DIR, "package.json"), "utf-8")) as { version: string }).version;
 /** "Within a few seconds" of stdin closing. */
 const SHUTDOWN_BUDGET_MS = 5_000;
 
@@ -77,7 +79,7 @@ describe.skipIf(SKIP_R_TESTS)("did-mcp server over stdio", () => {
       capabilities: {},
       clientInfo: { name: "vitest", version: "0" },
     });
-    expect(init.result?.serverInfo).toEqual({ name: "did-mcp", version: "2.1.0" });
+    expect(init.result?.serverInfo).toEqual({ name: "did-mcp", version: PACKAGE_VERSION });
     server.notify("notifications/initialized");
   }, R_TEST_TIMEOUT_MS);
 

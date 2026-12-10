@@ -107,13 +107,16 @@ cs_out <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
 es <- aggte(cs_out, type = "dynamic", bstrap = FALSE, cband = FALSE)
 stopifnot(cs_out$DIDparams$base_period == "universal")
 
-# Same helper as Step 4. When clustering above the unit (clustervars with
-# bstrap = TRUE), pass cluster = cs_out$DIDparams$cluster_vector: cluster
-# means of the influence function over G^2, as in did's clustered bootstrap.
+# Same helper as Step 4. When clustering above the unit, pass
+# cluster = cs_out$DIDparams$cluster_vector (Step 3 says when): cluster sums
+# over n^2 with did >= 2.5.0 and cluster means over G^2 with older did.
 cs_event_vcov <- function(cs_es, cluster = NULL) {
   inf <- cs_es$inf.function$dynamic.inf.func.e   # one row per unit
-  if (is.null(cluster)) return(crossprod(inf) / nrow(inf)^2)
-  means <- rowsum(inf, cluster) / as.vector(rowsum(rep(1, nrow(inf)), cluster))
+  n <- nrow(inf)
+  if (is.null(cluster)) return(crossprod(inf) / n^2)
+  sums <- rowsum(inf, cluster)
+  if (utils::packageVersion("did") >= "2.5.0") return(crossprod(sums) / n^2)
+  means <- sums / as.vector(rowsum(rep(1, n), cluster))
   crossprod(means) / nrow(means)^2
 }
 

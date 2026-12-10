@@ -1,7 +1,7 @@
 {
   "name": "did-analysis",
   "displayName": "DiD Analysis",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Modern Difference-in-Differences in R: a skill for the 5-step workflow (design profile, TWFE diagnostics, heterogeneity-robust estimators, pre-trend power, HonestDiD sensitivity), the did-mcp server that runs it through R, and a reviewed multi-agent workflow.",
   "author": {
     "name": "Xianyang Zhang"

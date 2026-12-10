@@ -175,13 +175,15 @@ assert(!es_cs$sigma_is_diagonal_fallback && identical(es_cs$vcov_source, "influe
 corr <- stats::cov2cor(es_cs$sigma)
 assert(max(abs(corr[upper.tri(corr)])) > 0.5, "CS vcov correlations unexpectedly small")
 same(sqrt(diag(es_cs$sigma)), if_ref$se.egt[keep_e], "IF SEs differ from aggte analytical SEs")
-# Clustering above the unit sums IF rows within clusters.
+# Clustering above the unit combines IF rows within clusters. With equal
+# cluster sizes (10 units each) did's two rules agree: cluster sums over n^2
+# (did >= 2.5.0) equal cluster means over G^2 (earlier versions).
 clus <- rep(seq_len(50), length.out = nrow(IF))
 V_cl <- cs_if_covariance(IF, clus)$V
-# did::mboot clusters on cluster MEANS of the IF: V = crossprod(rowsum(IF)/n_c) / G^2.
-n_c <- as.numeric(table(clus)[as.character(sort(unique(clus)))])
-same(V_cl, crossprod(rowsum(IF, clus, reorder = TRUE) / n_c) / length(unique(clus))^2,
-     "clustered IF covariance does not follow did::mboot (cluster means / G^2)")
+same(V_cl, crossprod(rowsum(IF, clus, reorder = TRUE)) / nrow(IF)^2,
+     "clustered IF covariance is not crossprod(cluster sums) / n^2")
+same(cs_if_covariance(IF, clus, rule = "means")$V, V_cl,
+     "equal-size clusters: the means and sums rules differ")
 same(cs_if_covariance(IF, clus)$source, "influence_function_clustered", "cluster source")
 trimmed <- dispatch_extract_event_study(1, list(estimate_id = "estimate_cs",
                                                handle_id = "es_cs_h"))
@@ -351,10 +353,23 @@ assert(identical(estimator_name_of(bare_bjs), "bjs"), "class fallback label for 
 cat("PASS: report quotes stored estimate envelopes\n")
 
 # ## Review fixes: reference period, always-treated, SA controls, CS clusters, pre-period caveats
-# CS clustered covariance agrees with did's own bootstrap SEs (cluster means, G^2).
+# CS clustered covariance follows the installed did. did >= 2.5.0 sums the
+# influence function within clusters (V = crossprod(sums) / n^2), with or
+# without the bootstrap; earlier versions average it within clusters
+# (crossprod(means) / G^2) and cluster only with the bootstrap.
+did_sums <- utils::packageVersion("did") >= "2.5.0"
+assert(identical(did_cluster_rule(), if (did_sums) "sums" else "means"), "did cluster rule")
+# Unequal clusters (sizes 2 and 3) separate the two rules.
+toy_if <- matrix(1:5, ncol = 1)
+toy_cl <- c("a", "a", "b", "b", "b")
+same(drop(cs_if_covariance(toy_if, toy_cl, rule = "sums")$V), (3^2 + 12^2) / 5^2, "cluster-sum covariance")
+same(drop(cs_if_covariance(toy_if, toy_cl, rule = "means")$V), (1.5^2 + 4^2) / 2^2, "cluster-mean covariance")
+same(drop(cs_if_covariance(toy_if)$V), sum((1:5)^2) / 5^2, "unit-level covariance")
+assert_error(cs_if_covariance(toy_if, toy_cl, rule = "median"), "rule")
 set.seed(5)
 cl_ids <- unique(panel$countyreal)
-cl_map <- setNames(sample(1:40, length(cl_ids), TRUE), sample(cl_ids))
+# Unequal clusters (36 clusters of 1 to 42 units) separate the two rules.
+cl_map <- setNames(sample(1:40, length(cl_ids), TRUE, prob = (1:40)^2), sample(cl_ids))
 panel_cl <- transform(panel, cl = unname(cl_map[as.character(countyreal)]))
 panel_cl <- panel_cl[sample(nrow(panel_cl)), ]
 cs_cl <- est_cs(panel_cl, modifyList(schema, list()), list(outcome_var = "lemp", cluster_var = "cl",
@@ -364,19 +379,50 @@ se_rep <- vapply(cs_cl$std$event_study, function(r) r$se, 0)
 e_rep <- vapply(cs_cl$std$event_study, function(r) r$event_time, 0)
 se_ext <- sqrt(diag(es_cl$sigma))
 assert(identical(es_cl$vcov_source, "influence_function_clustered"), "clustered source")
-assert(max(abs(se_ext / se_rep[match(es_cl$tVec, e_rep)] - 1)) < 0.12,
+# Bootstrap SEs are noisy: over seeds 1-10 the right rule's median deviation
+# was at most 0.08 (max 0.24), the other rule's at least 0.27 (max 0.58).
+dev_cl <- abs(se_ext / se_rep[match(es_cl$tVec, e_rep)] - 1)
+assert(median(dev_cl) < 0.15 && max(dev_cl) < 0.4,
        "clustered extracted SEs do not match the reported (bootstrap) SEs")
-# Bootstrap off: did ignores the cluster variable, so extraction is unit level.
+assert(isTRUE(cs_cl$std$metadata$clustering_applied), "clustering_applied with the bootstrap")
+notes_cl <- unlist(cs_cl$std$metadata$reliability_notes)
+assert(identical(any(grepl("averages the influence function within clusters", notes_cl)), !did_sums),
+       "cluster-mean note must appear exactly when did < 2.5.0")
+# Bootstrap off: did >= 2.5.0 still clusters (analytical cluster-robust SEs);
+# earlier versions ignore the cluster variable. Either way the extracted SEs
+# must equal did's reported analytical SEs.
 cs_nb <- est_cs(panel_cl, schema, list(outcome_var = "lemp", cluster_var = "cl", bstrap = FALSE,
                                        cband = FALSE), "cs_nb")
 es_nb <- extract_event_study(get_object("cs_nb"))
-assert(identical(es_nb$vcov_source, "influence_function_unit_level"), "ignored cluster not recorded")
-assert(identical(cs_nb$std$metadata$vcov_source, "influence_function_unit_level"),
-       "estimate metadata vcov_source for ignored cluster")
+nb_source <- if (did_sums) "influence_function_clustered" else "influence_function_unit_level"
+assert(identical(es_nb$vcov_source, nb_source), "bootstrap-off extraction vcov_source")
+assert(identical(cs_nb$std$metadata$vcov_source, nb_source), "bootstrap-off estimate vcov_source")
+assert(identical(isTRUE(cs_nb$std$metadata$clustering_applied), did_sums),
+       "bootstrap-off clustering_applied")
+notes_nb <- unlist(cs_nb$std$metadata$reliability_notes)
+assert(identical(any(grepl("requested but ignored", notes_nb)), !did_sums),
+       "ignored-cluster note must appear exactly when did drops the cluster variable")
 same(sqrt(diag(es_nb$sigma)),
      vapply(cs_nb$std$event_study, function(r) r$se, 0)[match(es_nb$tVec, vapply(cs_nb$std$event_study, function(r) r$event_time, 0))],
-     "unit-level SEs differ from reported SEs")
-cat("PASS: CS clustered covariance follows did::mboot\n")
+     "bootstrap-off extracted SEs differ from reported SEs")
+# No cluster variable: unit level, and no clustering note with or without the bootstrap.
+cs_unit <- est_cs(panel, schema, list(outcome_var = "lemp", bstrap = FALSE, cband = FALSE), "cs_unit")
+assert(identical(cs_unit$std$metadata$vcov_source, "influence_function"), "unit-level vcov_source")
+assert(isTRUE(cs_unit$std$metadata$clustering_applied), "unit-level clustering_applied")
+assert(!any(grepl("cluster", unlist(cs_unit$std$metadata$reliability_notes))),
+       "clustering note without a cluster variable")
+# A cluster variable one-to-one with the units is unit-level clustering: no note,
+# with or without the bootstrap.
+panel_u <- transform(panel, cl_unit = countyreal + 0)
+for (boot in c(FALSE, TRUE)) {
+  cs_u <- est_cs(panel_u, schema, list(outcome_var = "lemp", cluster_var = "cl_unit", bstrap = boot,
+                                       cband = FALSE, biters = 200, seed = 1), "cs_u")
+  assert(identical(cs_u$std$metadata$vcov_source, "influence_function") &&
+           isTRUE(cs_u$std$metadata$clustering_applied) &&
+           !any(grepl("cluster", unlist(cs_u$std$metadata$reliability_notes))),
+         sprintf("unit-equivalent cluster variable treated as coarser (bstrap = %s)", boot))
+}
+cat("PASS: CS clustered covariance follows the installed did\n")
 
 # Reference period, estimator and base period travel with the event-study handle.
 cs_ant <- est_cs(panel, schema, list(outcome_var = "lemp", anticipation = 1, bstrap = FALSE,
@@ -384,6 +430,20 @@ cs_ant <- est_cs(panel, schema, list(outcome_var = "lemp", anticipation = 1, bst
 es_ant <- extract_event_study(get_object("cs_ant"))
 assert(identical(es_ant$reference_period, -2L) && identical(es_ant$estimator, "cs") &&
        identical(es_ant$base_period, "universal"), "CS anticipation=1 reference/estimator/base")
+# With anticipation = 1 the 2004 cohort (first period 2003) has no untreated,
+# unanticipated period, so did drops it; the note must give that reason.
+notes_ant <- unlist(cs_ant$std$metadata$reliability_notes)
+assert(any(grepl("2004", notes_ant) & grepl("anticipation window", notes_ant)),
+       "anticipation-window cohort note missing")
+assert(!any(grepl("single-unit", notes_ant)), "anticipation-window cohort blamed on cohort size")
+# A cohort first treated after the last period (2007, with the panel cut at
+# 2006) serves as never treated; the note must say so.
+cs_late <- est_cs(panel[panel$year <= 2006, ], schema, list(outcome_var = "lemp", bstrap = FALSE,
+                                                            cband = FALSE), "cs_late")
+notes_late <- unlist(cs_late$std$metadata$reliability_notes)
+assert(any(grepl("2007", notes_late) & grepl("as never treated", notes_late)),
+       "late cohort note missing")
+assert(!any(grepl("single-unit", notes_late)), "late cohort blamed on cohort size")
 assert(identical(extract_event_study(cs$r_object)$reference_period, -1L), "CS default reference")
 cs_v <- est_cs(panel, schema, list(outcome_var = "lemp", base_period = "varying", bstrap = FALSE,
                                    cband = FALSE), "cs_v")

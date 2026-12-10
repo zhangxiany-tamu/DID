@@ -62,9 +62,12 @@ comparing old and new numbers directly.
   placebo estimates; use cs or sa for Steps 4 and 5.
 - **`did_extract_event_study`:** Callaway–Sant'Anna event studies now carry their full
   covariance, computed from the influence function, instead of a diagonal approximation.
-  Clustered above the unit, it follows `did`'s clustered bootstrap (cluster means of the
-  influence function); with the bootstrap off, `did` ignores a non-unit cluster variable and
-  `vcov_source` is `"influence_function_unit_level"`. The result records `reference_period`,
+  Clustered above the unit, it follows the installed `did`: `did` 2.5.0 and later sum the
+  influence function within clusters, with or without the bootstrap; older versions average
+  it within clusters and cluster only with the bootstrap, so with the bootstrap off
+  `vcov_source` is `"influence_function_unit_level"`. In the CS estimate metadata,
+  `clustering_applied` is `false` only when a requested coarser cluster variable was not
+  applied; unit-level runs report `true`. The result records `reference_period`,
   `estimator` and `base_period`.
 - **`did_power_analysis` and `did_honest_sensitivity`:** `reference_period` defaults to the
   event study's own (−1, or −1 − anticipation). Pre-periods are those before it and

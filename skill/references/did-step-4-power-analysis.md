@@ -124,13 +124,17 @@ cs_es <- aggte(cs_out, type = "dynamic", bstrap = FALSE, cband = FALSE)
 stopifnot(cs_out$DIDparams$base_period == "universal")
 
 # Covariance of the event-study coefficients from the influence function.
-# When clustering above the unit (clustervars with bstrap = TRUE), pass
-# cluster = cs_out$DIDparams$cluster_vector: cluster means over G^2, as in
-# did's clustered bootstrap (Step 3, "Clustering Standard Errors").
+# When clustering above the unit, pass cluster = cs_out$DIDparams$cluster_vector
+# (Step 3, "Clustering Standard Errors", says when): cluster sums over n^2 with
+# did >= 2.5.0 and cluster means over G^2 with older did, as each version's own
+# standard errors do.
 cs_event_vcov <- function(cs_es, cluster = NULL) {
   inf <- cs_es$inf.function$dynamic.inf.func.e   # one row per unit
-  if (is.null(cluster)) return(crossprod(inf) / nrow(inf)^2)
-  means <- rowsum(inf, cluster) / as.vector(rowsum(rep(1, nrow(inf)), cluster))
+  n <- nrow(inf)
+  if (is.null(cluster)) return(crossprod(inf) / n^2)
+  sums <- rowsum(inf, cluster)
+  if (utils::packageVersion("did") >= "2.5.0") return(crossprod(sums) / n^2)
+  means <- sums / as.vector(rowsum(rep(1, n), cluster))
   crossprod(means) / nrow(means)^2
 }
 V <- cs_event_vcov(cs_es)
