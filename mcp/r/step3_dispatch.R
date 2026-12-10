@@ -196,7 +196,12 @@ dispatch_extract_event_study <- function(id, params) {
       sigma    = lapply(seq_len(nrow(es$sigma)),
                         function(i) as.list(as.numeric(es$sigma[i, ]))),
       sigma_is_diagonal_fallback = isTRUE(es$sigma_is_diagonal_fallback),
-      fallback_reason            = es$fallback_reason %||% NA_character_
+      fallback_reason            = es$fallback_reason %||% NA_character_,
+      vcov_source                = es$vcov_source %||% NA_character_,
+      reference_period           = as.integer(es$reference_period %||% -1L),
+      estimator                  = es$estimator %||% NA_character_,
+      base_period                = es$base_period %||% NA_character_,
+      reference_period_dropped   = as.list(as.integer(es$reference_period_dropped %||% integer()))
     )
 
     list(

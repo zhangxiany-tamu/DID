@@ -1,12 +1,13 @@
 # Step 1: Assess Treatment Structure
 
 ## Contents
+- [Tool-Aware Path](#tool-aware-path)
 - [Goal](#goal)
 - [Master Profiling Function](#master-profiling-function)
 - [Treatment Pattern Examples](#treatment-pattern-examples)
 - [Panel Integrity Checks](#panel-integrity-checks)
   - [Check 4: Sentinel Value Detection](#check-4-sentinel-value-detection)
-  - [Check 5: Already-Treated-Before-Sample Detection](#check-5-already-treated-before-sample-detection)
+  - [Check 5: Already-Treated Units](#check-5-already-treated-units)
   - [Check 6: Treatment Timing Beyond Sample Range](#check-6-treatment-timing-beyond-sample-range)
 - [Never-Treated Coding Conversion](#never-treated-coding-conversion)
 - [Cohort Size Summary Table](#cohort-size-summary-table)
@@ -22,7 +23,7 @@ Use this step before diagnostics/estimation to classify the treatment design and
 
 ## Tool-Aware Path
 
-When the `did-mcp` server is registered (tools `did_ping`, `did_load_panel`, … visible in your tool list), use these tools instead of emitting the R code below. The five Step 1 tools implement byte-aligned wrappers around the function bodies in this guide, so results are identical.
+When the `did-mcp` server is registered (tools `did_ping`, `did_load_panel`, … visible in your tool list), use these tools instead of emitting the R code below. The five Step 1 tools wrap copies of the function bodies in this guide; keep the two in sync.
 
 | Sub-step | Tool | Produces |
 |---|---|---|
@@ -167,12 +168,21 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     route <- "NONE"
   } else if (!is_absorbing) {
     cat("ROUTE: Advanced Methods (treatment is reversible/non-absorbing)\n")
-    cat("  -> Use DIDmultiplegt, DIDmultiplegtDYN, or etwfe\n")
+    cat("  -> Use DIDmultiplegtDYN, or fect for binary on/off treatments\n")
     cat("  -> See: did-advanced-methods.md\n")
     route <- "ADVANCED"
+  } else if (timing == "CANONICAL" && never_treated == 0) {
+    # Every unit is treated at the same date: after that date nobody is
+    # untreated, and before it nobody is treated. There is no comparison
+    # group, so a 2x2 DiD (and TWFE) is not identified.
+    cat("ROUTE: Canonical timing, but NO valid comparison group\n")
+    cat("  -> Every unit is treated at the same time and none stays untreated\n")
+    cat("     (no never-treated and no not-yet-treated units).\n")
+    cat("  -> DiD/TWFE is not identified; find a comparison group or use another design.\n")
+    route <- "NONE"
   } else if (timing == "CANONICAL") {
     cat("ROUTE: Standard 2x2 DiD\n")
-    cat("  -> TWFE is valid (single treatment date, no forbidden comparisons)\n")
+    cat("  -> TWFE is valid (single treatment date, never-treated comparison units present)\n")
     cat("  -> Still recommended: run parallel trends checks (Steps 4-5)\n")
     cat("  -> Skip Step 2 diagnostics (no staggering to diagnose)\n")
     route <- "CANONICAL"
@@ -185,14 +195,15 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     if (never_treated == 0) {
       cat("\n  WARNING: No never-treated units. Some estimators require them.\n")
       cat("  -> CS: use control_group = 'notyettreated'\n")
-      cat("  -> SA: may need last-treated cohort as reference\n")
+      cat("  -> SA: last-treated cohort is the control; drop periods from its adoption on\n")
     }
     if (!is_balanced) {
       cat("\n  WARNING: Unbalanced panel.\n")
-      cat("  -> CS (did): Handles unbalanced panels automatically (drops incomplete unit-time cells).\n")
-      cat("  -> SA (fixest): Handles unbalanced panels (uses available observations).\n")
-      cat("  -> BJS (didimputation): REQUIRES balanced panel; balance first or skip BJS.\n")
-      cat("  -> Gardner (did2s): Handles unbalanced panels.\n")
+      cat("  -> CS (did): drops every unit with a missing period; allow_unbalanced_panel = TRUE keeps them\n")
+      cat("     but uses noisier repeated cross-section estimators.\n")
+      cat("  -> SA (fixest), BJS (didimputation), Gardner (did2s): use the available observations.\n")
+      cat("  -> staggered: drops every unit with a missing period (with a warning).\n")
+      cat("  -> Bacon decomposition (Step 2) needs a balanced panel.\n")
     }
     route <- "STAGGERED"
   }
@@ -207,6 +218,7 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     is_absorbing = is_absorbing,
     ever_treated = ever_treated,
     never_treated = never_treated,
+    has_comparison_group = never_treated > 0 || n_cohorts > 1,
     cohort_dates = treat_dates
   ))
 }
@@ -284,8 +296,8 @@ df_rev$first_treat[is.infinite(df_rev$first_treat)] <- 0
 # Profile detects reversals (pass treat_var to enable reversal detection)
 profile <- profile_did_design(df_rev, "unit", "time", "first_treat",
                               treat_var = "treatment_level")
-# -> ROUTE: Advanced Methods (treatment is reversible)
-# -> Use DIDmultiplegt or DIDmultiplegtDYN
+# -> ROUTE: Advanced Methods (treatment is reversible/non-absorbing)
+# -> Use DIDmultiplegtDYN, or fect for binary on/off treatments
 ```
 
 ---
@@ -356,7 +368,10 @@ check_panel_balance <- function(data, id_var, time_var) {
   if (partially_observed > 0) {
     min_obs <- min(obs_per_unit)
     cat(sprintf("Min observations per unit: %d (of %d periods)\n", min_obs, n_periods))
-    cat("Note: BJS (didimputation) requires a balanced panel.\n")
+    cat("Note: did::att_gt drops these units (allow_unbalanced_panel = TRUE keeps\n")
+    cat("      them but uses noisier repeated cross-section estimators), and so does\n")
+    cat("      staggered (with a warning); bacon() needs a balanced panel; fixest,\n")
+    cat("      didimputation and did2s use the available observations.\n")
   }
 
   invisible(list(
@@ -370,7 +385,7 @@ check_panel_balance <- function(data, id_var, time_var) {
 
 ### Check 4: Sentinel Value Detection
 
-Treatment timing variables often use sentinel values (e.g., `gname = 2000` when the sample ends in 1998) to encode never-treated units. These can silently create phantom cohorts.
+Treatment timing variables often use sentinel values (e.g., `gname = 9999` when the sample ends in 1998) to encode never-treated units. These can silently create phantom cohorts. Only values after the last sample period can be sentinels; values at or before the first period belong to always-treated units (Check 5), which must be dropped, not recoded.
 
 ```r
 check_sentinel_values <- function(data, id_var, time_var, treat_timing_var) {
@@ -382,24 +397,27 @@ check_sentinel_values <- function(data, id_var, time_var, treat_timing_var) {
   # Get unique gname values (excluding NA, 0, Inf)
   g_vals <- unique(g[!is.na(g) & g != 0 & !is.infinite(g)])
 
-  # Flag values outside the sample time range
-  out_of_range <- g_vals[g_vals < time_range[1] | g_vals > time_range[2]]
+  # Only first-treatment periods AFTER the last sample period can be
+  # never-treated sentinels (e.g. 9999). Values before the first period are
+  # always-treated units, reported by check_already_treated(); they must be
+  # dropped, never recoded as never-treated.
+  out_of_range <- g_vals[g_vals > time_range[2]]
 
   if (length(out_of_range) > 0) {
     warning(sprintf(
-      "Possible sentinel values in '%s': %s\n  Sample time range: [%s, %s]\n  These may be never-treated units coded with an out-of-range value.\n  Recode to 0/NA/Inf before estimation.",
+      "Possible sentinel values in '%s': %s\n  Sample time range: [%s, %s]\n  These may be never-treated units coded with an out-of-range value (first treatment after the last sample period).\n  If they are never-treated, recode them with recode_never_treated() (0 for did/didimputation, Inf for sunab/staggered).",
       treat_timing_var, paste(out_of_range, collapse = ", "),
       time_range[1], time_range[2]))
   } else {
-    cat("OK: All treatment timing values are within the sample time range.\n")
+    cat("OK: No treatment timing values lie after the last sample period.\n")
   }
   invisible(out_of_range)
 }
 ```
 
-### Check 5: Already-Treated-Before-Sample Detection
+### Check 5: Already-Treated Units
 
-Units treated at or before the first observed period are "always treated" within the sample. Including them creates extremely long pre-treatment windows, collinearity, and non-PSD covariance matrices.
+Units treated at or before the first observed period are "always treated" within the sample: no untreated outcome is observed for them, so they cannot identify any effect. Drop them. Never recode them as never-treated: that puts treated units in the control group. `did::att_gt` drops them itself ("Dropped N units that were already treated in the first period"); other estimators keep them, which creates long noisy leads, collinearity, non-PSD covariance matrices and, in Bacon, "Later vs Always Treated" comparisons.
 
 ```r
 check_already_treated <- function(data, id_var, time_var, treat_timing_var) {
@@ -419,7 +437,7 @@ check_already_treated <- function(data, id_var, time_var, treat_timing_var) {
 
   if (length(already) > 0) {
     warning(sprintf(
-      "%d unit(s) treated at or before first period (%s): %s\n  These are 'always treated' in the sample. Options:\n  1. Reclassify as never-treated (gname = 0/NA/Inf) and exclude from treatment\n  2. Drop them entirely\n  Consequences if included: long noisy leads, collinearity, non-PSD VCOV.",
+      "%d unit(s) treated at or before first period (%s): %s\n  These are 'always treated' in the sample: they have no pre-treatment period, so no untreated outcome is observed for them.\n  Recommended: DROP them before estimation (did::att_gt drops them itself).\n  Do NOT recode them as never-treated (gname = 0/NA/Inf): that would put treated units in the control group and bias the estimates.\n  Consequences if kept: long noisy leads, collinearity, non-PSD VCOV.",
       length(already), min_time,
       paste(head(already, 5), collapse = ", ")))
   } else {
@@ -431,7 +449,7 @@ check_already_treated <- function(data, id_var, time_var, treat_timing_var) {
 
 ### Check 6: Treatment Timing Beyond Sample Range
 
-Units with `gname` values after the last observed period are effectively never-treated within the sample — they are never observed in a treated state. Including them as a separate "treated" cohort creates a phantom cohort with no post-treatment observations, which can cause estimation failures or misleading results.
+Units with `gname` values after the last observed period are untreated in every sample period, so they can serve as never-treated controls (unless they anticipate treatment). Kept as a separate "treated" cohort, they form a phantom cohort with no post-treatment observations. `did::att_gt` recodes them to never-treated itself; for other estimators, recode them.
 
 ```r
 check_future_treatment <- function(data, id_var, time_var, treat_timing_var) {
@@ -451,7 +469,7 @@ check_future_treatment <- function(data, id_var, time_var, treat_timing_var) {
 
   if (length(future) > 0) {
     warning(sprintf(
-      "%d unit(s) have treatment timing after the last observed period (%s).\n  These units are never observed as treated. Recode to never-treated\n  (gname = 0/NA/Inf) before estimation, or they create a phantom cohort.\n  Affected units (first 5): %s",
+      "%d unit(s) have treatment timing after the last observed period (%s).\n  These units are never observed as treated. Recode them to never-treated\n  with recode_never_treated() before estimation, or they create a phantom cohort.\n  Affected units (first 5): %s",
       length(future), max_time,
       paste(head(future, 5), collapse = ", ")))
   } else {
@@ -465,7 +483,17 @@ check_future_treatment <- function(data, id_var, time_var, treat_timing_var) {
 
 ## Never-Treated Coding Conversion
 
-Use zero for `did` and `didimputation`, and `Inf` for `fixest::sunab` and `staggered`. NA cohorts are dropped by `sunab`. The legacy `max_plus_10` target requires `time_var` and places a non-colliding sentinel after the observed time endpoint; BJS does not require it.
+Use zero for `did` and `didimputation`, and `Inf` for `fixest::sunab` and `staggered` (`did` 2.3.0 also accepts `Inf`). `did2s` reads a 0/1 treatment indicator instead. The wrong code fails silently:
+
+| Coding mistake | What happens (on `mpdta`) |
+|---|---|
+| `NA` in `did::att_gt` | Rows dropped as missing; the last cohort is then used as never-treated. ATT -0.0440 instead of -0.0400. |
+| Integer cohort column in `did::att_gt` | The internal `Inf` recode cannot be stored, so never-treated units are lost the same way. Use `as.numeric()`. |
+| Character cohort column in `did::att_gt` | Error: "gname = ... is not numeric". |
+| `NA` in `sunab()` | Never-treated rows dropped. |
+| `0` in `staggered()` | Read as a cohort treated in period 0. ATT -0.370 instead of -0.047. |
+
+The legacy `max_plus_10` target requires `time_var` and places a non-colliding sentinel after the observed time endpoint; BJS does not require it.
 
 The helper records generated finite sentinels in an R attribute so later recoding preserves never-treated identity. This attribute survives RDS, but not CSV export. Normalize to zero before exporting; do not infer that arbitrary imported future cohorts are never-treated.
 
@@ -543,9 +571,9 @@ cohort_summary <- function(data, id_var, treat_timing_var) {
     vals[1]
   })
 
-  tbl <- sort(table(unit_g), decreasing = TRUE)
+  tbl <- sort(table(unit_g, useNA = "ifany"), decreasing = TRUE)
   df_out <- data.frame(
-    cohort = names(tbl),
+    cohort = ifelse(is.na(names(tbl)), "NA", names(tbl)),
     n_units = as.integer(tbl),
     pct = round(100 * as.integer(tbl) / length(unit_g), 1)
   )
@@ -569,7 +597,9 @@ cohort_summary <- function(data, id_var, treat_timing_var) {
     cat("    (only small late-adopter cohorts contribute to long leads/lags)\n")
     cat("  - Power analysis (Step 4): noisy long-lead estimates distort slope_for_power()\n")
     cat("  - HonestDiD (Step 5): inflated baseline violation from thin-period noise\n")
-    cat("  Consider: merge small cohorts, restrict event window, or prefer CS/Gardner.\n")
+    cat("  Consider: drop the tiny cohorts and say so, bin distant event times\n")
+    cat("  (sunab(..., bin.rel = ...)), restrict the event window, or prefer CS/Gardner.\n")
+    cat("  Do not merge cohorts with different adoption dates: that misdates treatment.\n")
     cat("  See: 'Compositional Effects in CS Dynamic Aggregation' in Step 3.\n")
   }
 
@@ -593,16 +623,16 @@ library(did)
 
 data(mpdta)
 
-# Create binary treatment indicator from timing variable
-mpdta$treat <- ifelse(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat, 1, 0)
+# Currently-treated indicator (mpdta's own `treat` is an ever-treated flag)
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
 
 # Treatment rollout heatmap grouped by cohort.
-# panelview() returns a ggplot — wrap in print() when rendering to a device
-# or calling from inside a function; at the REPL top level print is implicit.
-print(panelview(lemp ~ treat, data = mpdta,
-                index = c("countyreal", "year"),
-                type = "treat", by.timing = TRUE,
-                main = "Treatment Rollout: Minimum Wage Policy"))
+# panelview() draws the plot itself, also inside functions, and returns it
+# invisibly. Do not wrap it in print(): that draws the plot a second time.
+panelview(lemp ~ D, data = mpdta,
+          index = c("countyreal", "year"),
+          type = "treat", by.timing = TRUE,
+          main = "Treatment Rollout: Minimum Wage Policy")
 ```
 
 **What to look for:**
@@ -617,10 +647,11 @@ Visual pre-trend check: do treated and control groups move in parallel before tr
 
 ```r
 # Outcome trajectories separated by treatment status
-print(panelview(lemp ~ treat, data = mpdta,
-                index = c("countyreal", "year"),
-                type = "outcome", by.group = TRUE,
-                main = "Employment Trajectories: Treated vs Control"))
+# (by.group = TRUE returns a gtable; print() would show its text summary)
+panelview(lemp ~ D, data = mpdta,
+          index = c("countyreal", "year"),
+          type = "outcome", by.group = TRUE,
+          main = "Employment Trajectories: Treated vs Control")
 ```
 
 **What to look for:**
@@ -648,16 +679,18 @@ check_timing_consistency(mpdta, "countyreal", "first.treat")
 check_panel_balance(mpdta, "countyreal", "year")
 check_sentinel_values(mpdta, "countyreal", "year", "first.treat")
 check_already_treated(mpdta, "countyreal", "year", "first.treat")
+check_future_treatment(mpdta, "countyreal", "year", "first.treat")
 
 # 2. Profile treatment structure
-profile <- profile_did_design(mpdta, "countyreal", "year", "first.treat")
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
+profile <- profile_did_design(mpdta, "countyreal", "year", "first.treat",
+                              treat_var = "D")
 
-# 2b. Visualize treatment rollout (print() required when device-capturing)
-mpdta$treat <- ifelse(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat, 1, 0)
-print(panelview(lemp ~ treat, data = mpdta, index = c("countyreal", "year"),
-                type = "treat", by.timing = TRUE, main = "Treatment Rollout"))
-print(panelview(lemp ~ treat, data = mpdta, index = c("countyreal", "year"),
-                type = "outcome", by.group = TRUE, main = "Outcome Trajectories"))
+# 2b. Visualize treatment rollout (panelview() draws the plots itself)
+panelview(lemp ~ D, data = mpdta, index = c("countyreal", "year"),
+          type = "treat", by.timing = TRUE, main = "Treatment Rollout")
+panelview(lemp ~ D, data = mpdta, index = c("countyreal", "year"),
+          type = "outcome", by.group = TRUE, main = "Outcome Trajectories")
 
 # 3. Inspect cohort sizes
 cohort_summary(mpdta, "countyreal", "first.treat")
@@ -671,6 +704,8 @@ if (profile$route == "STAGGERED") {
 } else if (profile$route == "ADVANCED") {
   cat("\nProceeding to Advanced Methods...\n")
   # -> did-advanced-methods.md
+} else {
+  cat("\nNo valid DiD comparison: see the profile output.\n")
 }
 ```
 
@@ -686,17 +721,17 @@ create_did_example_data <- function(n_units = 100, n_periods = 10,
   set.seed(seed)
   data <- expand.grid(unit_id = 1:n_units, time = 1:n_periods)
 
-  # Staggered treatment: 30% never-treated, 4 treated cohorts
+  # Staggered treatment: 30% never-treated (coded 0, as did expects),
+  # 4 treated cohorts
   n_never <- floor(n_units * 0.3)
   remaining <- n_units - n_never
   cohort_times <- treatment_period + c(-2, 0, 2, 3)
   cohort_sizes <- as.integer(c(0.2, 0.3, 0.3, 0.2) * remaining)
   cohort_sizes[length(cohort_sizes)] <- remaining - sum(cohort_sizes[-length(cohort_sizes)])
-  first_treat <- c(rep(NA, n_never),
+  first_treat <- c(rep(0, n_never),
                    unlist(mapply(rep, cohort_times, cohort_sizes)))
-  data$first_treat <- first_treat[data$unit_id]
-  data$treated <- ifelse(is.na(data$first_treat), 0,
-                         ifelse(data$time >= data$first_treat, 1, 0))
+  data$first_treat <- as.numeric(first_treat[data$unit_id])
+  data$treated <- as.integer(data$first_treat > 0 & data$time >= data$first_treat)
 
   # Outcome with true ATT = 2.0
   unit_fe <- rnorm(n_units, mean = 10, sd = 2)
@@ -715,11 +750,12 @@ This example is for workflow testing and teaching, not for substantive validatio
 
 | Treatment Pattern | Staggered? | Absorbing? | Route | Packages |
 |---|---|---|---|---|
-| Single date, binary | No | Yes | Standard 2x2 DiD | `fixest`, `DRDID` |
+| Single date, binary, untreated units present | No | Yes | Standard 2x2 DiD | `fixest`, `DRDID` |
+| Single date, every unit treated | No | Yes | Not identified (no comparison group) | `DIDHAD` if doses vary (see advanced methods) |
 | Multiple dates, binary | Yes | Yes | Staggered pipeline (Steps 2-5) | `did`, `fixest`, `didimputation`, `did2s`, `staggered` |
-| Reversible / switches on-off | Either | No | Advanced methods | `DIDmultiplegt`, `DIDmultiplegtDYN`, `etwfe` |
-| Continuous / multi-valued | Either | Either | Advanced methods | `DIDmultiplegt`, `DIDmultiplegtDYN` |
-| Synthetic control hybrid | Yes | Yes | Advanced methods | `gsynth`, `synthdid` |
+| Reversible / switches on-off | Either | No | Advanced methods | `DIDmultiplegtDYN`, `fect` |
+| Continuous / multi-valued | Either | Either | Advanced methods | `DIDmultiplegtDYN`, `contdid`, `DIDHAD` |
+| Few treated units, factor structure | Either | Yes | Advanced methods | `fect`, `gsynth`, `synthdid` |
 
 ## Multi-Level Treatment Structure
 
@@ -735,27 +771,21 @@ When treatment is assigned at a higher level than the units of observation (e.g.
 
 1. **Clustering**: Standard errors must be clustered at the **treatment-assignment level** (e.g., state), not the unit level (e.g., county). This is critical — clustering at the unit level ignores the within-cluster correlation from common treatment and produces anti-conservative inference.
 
-2. **Effective sample size**: The number of independent observations for inference is the **number of clusters** (e.g., 51 states), not the number of units (e.g., 3,064 counties). Few-cluster problems arise when treated clusters < 30.
+2. **Effective sample size**: The number of independent observations for inference is the **number of clusters** (e.g., 51 states), not the number of units (e.g., 3,064 counties). With few treated clusters, cluster-robust standard errors are too small; see the reliability bands in Step 3.
 
-3. **Per-estimator clustering syntax:**
-
-| Estimator | Parameter | Multi-Level Example |
-|-----------|-----------|-------------------|
-| CS (`did`) | `clustervars` | `att_gt(..., clustervars = "state_id")` |
-| SA (`fixest`) | `cluster` | `feols(..., cluster = ~state_id)` |
-| BJS (`didimputation`) | `cluster_var` | `did_imputation(..., cluster_var = "state_id")` |
-| Gardner (`did2s`) | `cluster_var` | `did2s(..., cluster_var = "state_id")` |
-| Staggered | — | No explicit clustering; uses analytical SEs |
+3. **Per-estimator clustering syntax**: see the
+   [clustering table](did-step-3-estimation.md#clustering-standard-errors) in
+   Step 3, the single source for clustering arguments.
 
 4. **Aggregation option**: When treatment is at the state level, you can aggregate outcomes to the state level (using population weights) before estimation. This simplifies analysis and avoids few-cluster issues but changes the estimand (state-average effect vs. county-level effect).
 
-> See "Clustering Standard Errors" in `did-step-3-estimation.md` for detailed syntax, few-cluster diagnostics, and wild cluster bootstrap examples.
+> See [Clustering Standard Errors](did-step-3-estimation.md#clustering-standard-errors) for few-cluster diagnostics and options.
 
 ## Packages Used Next
 
 - Step 2 diagnostics: `bacondecomp`, `TwoWayFEWeights`
 - Step 3 robust estimation: `did`, `fixest`, `didimputation`, `did2s`, `staggered`
-- Advanced branch: `DIDmultiplegt`, `DIDmultiplegtDYN`, `gsynth`, `synthdid`, `etwfe`, `YatchewTest`
+- Advanced branch: `DIDmultiplegtDYN`, `fect`, `gsynth`, `synthdid`, `contdid`, `DIDHAD`, `YatchewTest`; `etwfe` is an alternative for staggered absorbing designs
 
 ## Read Next
 

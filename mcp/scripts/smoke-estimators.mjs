@@ -9,14 +9,30 @@
 // Exits 0 on success, 1 on any failure.
 
 // ## Setup
-import { spawn } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
+import { startMcpClient } from "./lib/mcp-client.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(__dirname, "..", "dist", "index.js");
+// DID_MCP_SERVER points the smoke test at another build (default: mcp/dist).
+const SERVER = process.env.DID_MCP_SERVER || resolve(__dirname, "..", "dist", "index.js");
 const FIXTURE = resolve(__dirname, "..", "test", "fixtures", "mpdta.csv");
+const OVERALL_TIMEOUT_MS = 240_000;
+const REQUEST_TIMEOUT_MS = 90_000;
+
+// Overall ATT on did::mpdta from direct package calls (did 2.3.0, fixest
+// 0.13.2, didimputation 0.5.0, did2s 1.2.0, staggered 1.2.2) with the MCP's
+// defaults: CS aggte(type = "simple") with not-yet-treated controls, SA
+// summary(agg = "ATT"), BJS and did2s static ATT, staggered "simple".
+const REFERENCE_ATT = Object.freeze({
+  cs: -0.039764, sa: -0.039951, bjs: -0.047710, did2s: -0.047710, staggered: -0.047054,
+});
+const ATT_TOLERANCE = 0.001;
+// Estimators whose event-study covariance is diag(se^2) (no full VCOV exposed).
+const DIAGONAL_FALLBACK = Object.freeze(["bjs", "staggered"]);
+// mpdta cohorts 2004/2006/2007 over 2003-2007: keeping every cohort spans e = -4..3.
+const MPDTA_EVENT_SPAN = Object.freeze([-4, 3]);
 
 if (!existsSync(SERVER)) {
   console.error("FAIL: dist/index.js missing — run `npm run build` first");
@@ -27,77 +43,29 @@ if (!existsSync(FIXTURE)) {
   process.exit(1);
 }
 
-const proc = spawn("node", [SERVER], {
-  stdio: ["pipe", "pipe", "inherit"],
-  env: { ...process.env, R_PATH: process.env.R_PATH || "Rscript" },
-});
-
-let buffer = "";
-const pending = new Map();
-let nextId = 1;
+let client = null;
 let timedOut = false;
 
-const overall = setTimeout(() => {
+const overall = setTimeout(async () => {
   timedOut = true;
-  console.error("FAIL: overall timeout (240s)");
-  proc.kill("SIGTERM");
+  console.error(`FAIL: overall timeout (${OVERALL_TIMEOUT_MS / 1000}s)`);
+  await client?.close();
   process.exit(1);
-}, 240_000);
-
-proc.stdout.setEncoding("utf-8");
-proc.stdout.on("data", (chunk) => {
-  buffer += chunk;
-  let idx;
-  while ((idx = buffer.indexOf("\n")) !== -1) {
-    const line = buffer.slice(0, idx).trim();
-    buffer = buffer.slice(idx + 1);
-    if (!line) continue;
-    try {
-      const msg = JSON.parse(line);
-      const handler = pending.get(msg.id);
-      if (handler) { pending.delete(msg.id); handler(msg); }
-    } catch (e) {
-      console.error("FAIL: parse error on line:", line);
-    }
-  }
-});
-
-function send(method, params) {
-  const id = nextId++;
-  return new Promise((resolveP, rejectP) => {
-    const to = setTimeout(() => {
-      pending.delete(id);
-      rejectP(new Error(`timeout waiting for ${method}`));
-    }, 90_000);
-    pending.set(id, (msg) => {
-      clearTimeout(to);
-      if (msg.error) rejectP(new Error(msg.error.message));
-      else resolveP(msg.result);
-    });
-    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  });
-}
+}, OVERALL_TIMEOUT_MS);
 
 async function callTool(name, args) {
-  const res = await send("tools/call", { name, arguments: args });
-  if (res.isError) {
-    const msg = res.content?.[0]?.text ?? "(no detail)";
-    throw new Error(`${name} errored: ${msg}`);
-  }
-  return JSON.parse(res.content[0].text);
+  return client.callTool(name, args);
+}
+
+function eventTimes(payload) {
+  return (payload.event_study ?? []).map((row) => row.event_time).filter(Number.isFinite);
 }
 
 // ## Estimator checks
 (async () => {
   try {
-    await send("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "smoke-estimators", version: "0.0.0" },
-    });
-    proc.stdin.write(JSON.stringify({
-      jsonrpc: "2.0", method: "notifications/initialized", params: {},
-    }) + "\n");
+    client = await startMcpClient({ serverPath: SERVER, name: "smoke-estimators", echoStderr: true,
+      requestTimeoutMs: REQUEST_TIMEOUT_MS });
 
     const load = await callTool("did_load_panel", {
       path: FIXTURE,
@@ -130,6 +98,16 @@ async function callTool(name, args) {
       if (typeof att !== "number" || !isFinite(att)) {
         throw new Error(`${est}: overall.att is not finite (got ${att})`);
       }
+      if (Math.abs(att - REFERENCE_ATT[est]) > ATT_TOLERANCE) {
+        throw new Error(`${est}: overall.att ${att} differs from the direct-package value ${REFERENCE_ATT[est]}`);
+      }
+      if (est === "did2s") {
+        const times = eventTimes(payload);
+        if (Math.min(...times) > MPDTA_EVENT_SPAN[0] || Math.max(...times) < MPDTA_EVENT_SPAN[1]) {
+          throw new Error(`did2s: event study spans ${Math.min(...times)}..${Math.max(...times)}; ` +
+            `expected every cohort (${MPDTA_EVENT_SPAN.join("..")})`);
+        }
+      }
       // staggered's overall ATT is the "simple" estimand; event study may be
       // empty if the panel's natural event range was degenerate. All OTHER
       // estimators must produce a non-empty event study on mpdta.
@@ -147,7 +125,7 @@ async function callTool(name, args) {
 
       // Extract event study and confirm the fallback flag is set correctly.
       const es = await callTool("did_extract_event_study", { estimate_id: payload.handle });
-      const expected_fallback = !["sa", "did2s"].includes(est);
+      const expected_fallback = DIAGONAL_FALLBACK.includes(est);
       if (Boolean(es.sigma_is_diagonal_fallback) !== expected_fallback) {
         throw new Error(
           `${est}: sigma_is_diagonal_fallback=${es.sigma_is_diagonal_fallback}, expected ${expected_fallback}`,
@@ -179,18 +157,24 @@ async function callTool(name, args) {
 
     console.log("\nSummary of ATTs across estimators on mpdta:");
     for (const r of results) {
-      console.log(`  ${r.est.padEnd(9)} ${r.att.toFixed(4)}`);
+      console.log(`  ${r.est.padEnd(9)} ${r.att.toFixed(4)} (reference ${REFERENCE_ATT[r.est].toFixed(4)})`);
+    }
+    // BJS and did2s are both imputation estimators; their static ATTs coincide.
+    const bjs = results.find((r) => r.est === "bjs").att;
+    const did2s = results.find((r) => r.est === "did2s").att;
+    if (Math.abs(bjs - did2s) > 1e-4) {
+      throw new Error(`static ATT mismatch: bjs=${bjs}, did2s=${did2s}`);
     }
 
     console.log("\nALL 5 ESTIMATORS PASS");
     clearTimeout(overall);
-    proc.kill("SIGTERM");
+    await client.close();
     process.exit(0);
   } catch (e) {
     if (!timedOut) {
       console.error("FAIL:", e.message);
       clearTimeout(overall);
-      proc.kill("SIGTERM");
+      await client?.close();
       process.exit(1);
     }
   }

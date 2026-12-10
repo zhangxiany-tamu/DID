@@ -9,6 +9,7 @@ details from the package installed in the analysis environment. The
 - [Read installed help](#read-installed-help)
 - [Inspect the analysis environment](#inspect-the-analysis-environment)
 - [Maintain the registry and baseline](#maintain-the-registry-and-baseline)
+- [Maintain the package doc set](#maintain-the-package-doc-set)
 - [Review a package change](#review-a-package-change)
 
 ## Read installed help
@@ -29,9 +30,9 @@ packages/topics and damaged help databases produce a nonzero exit status.
 
 Use the same R executable and library as the analysis. If the MCP runs under a
 different R installation, run lookup there or choose its library explicitly.
-When R or the package is unavailable, the full manuals under
-`references/packages/` remain historical snapshots. Their version labels describe
-the snapshot, not the installed environment or the latest validated workflow.
+When R or the package is unavailable, read the reference manual for the version
+you plan to install on CRAN, or the `man/` pages of a GitHub-only package's
+repository. The skill no longer ships copied manuals.
 
 ## Inspect the analysis environment
 
@@ -73,6 +74,9 @@ The [registry](references/package-registry.json) owns package membership, source
 relevant functions, method priority, and installation policy. Method priority and
 installation policy are distinct: runtime helpers have no methodological tier;
 optional or manual packages are not promoted merely because they are installed.
+An optional `note` records upstream status that affects routing, such as an
+archival deadline, a dispatcher or wrapper, or versions to avoid. Notes must be
+one line without `|`; they appear in the package index, not the workflow inventory.
 
 From the repository root:
 
@@ -92,11 +96,26 @@ An observed baseline records what was found. The validation ledger records the
 last workflow checks and their scope. A matching version or unchanged signature
 does not establish that statistical behavior is unchanged.
 
+## Maintain the package doc set
+
+A registry package with `"docs": true` has two authored files in
+`references/packages/`:
+
+- `<package>_quick_start.md`: the workflow, the main call, and runnable examples
+  that use built-in data or a short simulation.
+- `<package>-additional.md`: curated caveats, verified behavior, and the version
+  the notes were checked against.
+
+Write examples that run against the installed package, and run them before
+committing. Copied upstream manuals (`<package>.md`) were retired because they
+went stale; agents read installed help instead. `check` fails when a documented
+package lacks either file or when a retired manual reappears.
+
 ## Review a package change
 
 1. Inspect the affected installed help, release notes, and source at the relevant
-   version or commit. A newer upstream release alone does not require a local
-   manual rewrite or an analysis-environment upgrade.
+   version or commit. A newer upstream release alone does not require a doc
+   rewrite or an analysis-environment upgrade.
 2. Update the affected quick start, step guide, or adapter when the documented
    workflow needs a change. Preserve curated assumptions and interpretation.
 3. Run the relevant checks in [the validation runbook](VALIDATION_RUNBOOK.md) and
@@ -106,5 +125,5 @@ does not establish that statistical behavior is unchanged.
    ledger only after the corresponding workflow validation succeeds.
 
 Add or remove packages through the registry, then update their authored guides
-and method coverage together. Keep copied manuals as labeled snapshots instead
-of regenerating complete function menus whenever an upstream package changes.
+and method coverage together. Do not copy upstream manuals or regenerate complete
+function menus when an upstream package changes.

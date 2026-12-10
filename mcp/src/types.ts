@@ -5,32 +5,30 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomBytes as cryptoRandomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 // ----------------------------------------------------------------------------
 // Object Handle System
 // ----------------------------------------------------------------------------
 // Handles are the data contract between tool calls. Each tool returns a typed
 // handle; later tools accept that handle as input. The R object lives in the
-// worker process; the handle is a stable string ID.
+// worker process (and, written through, in the session directory); the
+// handle is a stable string ID.
 
 export type HandleType =
-  // v1
   | "panel"           // loaded panel data (data.frame)
   | "design_profile"  // output of did_profile_design
-  | "estimate"        // output of did_estimate (att_gt, feols, did_imputation, staggered)
+  | "estimate"        // did_estimate / did_compare_estimators / did_drdid result
   | "event_study"     // canonical { betahat, sigma, tVec } from did_extract_event_study
-  | "plot"            // file-on-disk PNG/PDF/SVG
-  // v2 (reserved; not yet implemented)
-  | "twfe_diagnostic"
-  | "power_result"
-  | "honest_result"
-  | "report";
+  | "plot"            // file-on-disk PNG
+  | "twfe_diagnostic" // did_diagnose_twfe result
+  | "power_result"    // did_power_analysis result
+  | "honest_result"   // did_honest_sensitivity result
+  | "report";         // did_report markdown file
 
 export type PersistenceClass =
-  | "serializable"    // saveRDS/readRDS survives worker recycle
-  | "ephemeral"       // lost on recycle (external pointers, connections)
-  | "reconstructable"; // future: restore via stored call
+  | "serializable"    // snapshot on disk; restored after a worker restart
+  | "ephemeral";      // lost when its worker exits
 
 /** R classes known to survive saveRDS/readRDS cleanly for DID workflows. */
 export const SERIALIZABLE_R_CLASSES: ReadonlySet<string> = new Set([
@@ -51,23 +49,26 @@ export const SERIALIZABLE_R_CLASSES: ReadonlySet<string> = new Set([
   "fixest",          // fixest::feols() return
   "fixest_multi",    // fixest multi-lhs/rhs return
   "did_imputation",         // didimputation return (legacy)
-  "did_imputation_result",  // tagged didimputation return (v2 wrapper)
+  "did_imputation_result",  // tagged didimputation return
   "staggered",              // staggered package return
   "staggered_combined",     // wrapped staggered return (simple + eventstudy)
-  "drdid",              // DRDID return
-  "honest_did",         // HonestDiD return (legacy)
-  "honest_did_result",       // Phase-4 tagged sensitivity result
-  "pretrends",               // pretrends return
-  "power_result",            // Phase-4 tagged power analysis result
-  "twfe_diagnostic_result",  // Phase-5 tagged TWFE diagnostic result
-  "report",                  // Phase-6 tagged narrative report
+  "drdid",                  // DRDID return
+  "honest_did",             // HonestDiD return (legacy)
+  "honest_did_result",      // tagged sensitivity result
+  "pretrends",              // pretrends return
+  "power_result",           // tagged power analysis result
+  "twfe_diagnostic_result", // tagged TWFE diagnostic result
+  "report",                 // tagged narrative report
+  "plot_file",              // plot handle: file path on disk
 ]);
 
-export function getPersistenceClass(rClass: string): PersistenceClass {
-  if (SERIALIZABLE_R_CLASSES.has(rClass)) return "serializable";
-  // "plot" handles point to a file on disk — treat as serializable (file survives)
-  if (rClass === "plot_file") return "serializable";
-  return "ephemeral";
+/**
+ * A handle survives a worker restart only when its class is known to
+ * round-trip through saveRDS AND the R side reports that its write-through
+ * snapshot succeeded.
+ */
+export function getPersistenceClass(rClass: string, persisted = true): PersistenceClass {
+  return persisted && SERIALIZABLE_R_CLASSES.has(rClass) ? "serializable" : "ephemeral";
 }
 
 export type RuntimeType = "r";
@@ -82,7 +83,6 @@ export type ObjectHandle = {
   readonly workerId: string;
   readonly createdBy: string;
   readonly createdAt: number;
-  lastAccessedAt: number;
   readonly sizeBytes: number;
   readonly summary: string;
   readonly schema?: Readonly<Record<string, string>>;
@@ -94,11 +94,9 @@ export type ObjectHandle = {
 
 export type RpcMethod =
   | "ping"
-  | "persist"
   | "restore"
   | "list_objects"
   | "drop_object"
-  // reserved for v1 tools
   | "load_panel"
   | "check_panel"
   | "profile_design"
@@ -120,18 +118,21 @@ export type RpcRequest = {
   readonly params: Record<string, unknown>;
 };
 
+export type RpcError = {
+  readonly code: number;
+  readonly message: string;
+  readonly traceback?: string;
+  readonly suggestion?: string;
+};
+
 export type RpcResponse = {
   readonly id: number;
   readonly result?: unknown;
-  readonly error?: {
-    readonly code: number;
-    readonly message: string;
-    readonly traceback?: string;
-    readonly suggestion?: string;
-  };
+  readonly error?: RpcError;
   readonly warnings?: readonly string[];
   readonly stdout?: readonly string[];
   readonly objectsCreated?: readonly RpcObjectCreated[];
+  /** Created handles whose write-through snapshot failed (R side). */
   readonly persistFailed?: readonly string[];
 };
 
@@ -184,111 +185,76 @@ export function nextHandleId(
 }
 
 // ----------------------------------------------------------------------------
-// Worker Pool Config
-// ----------------------------------------------------------------------------
-
-export type WorkerPoolConfig = {
-  readonly maxWorkers: number;
-  readonly recycleAfterCalls: number;
-  readonly recycleAfterMinutes: number;
-  readonly callTimeoutMs: number;
-  readonly rPath: string;
-};
-
-export const DEFAULT_POOL_CONFIG: WorkerPoolConfig = {
-  maxWorkers: 2, // 1 active + 1 standby
-  recycleAfterCalls: 100,
-  recycleAfterMinutes: 60,
-  callTimeoutMs: 60_000, // 60s — DID estimators can be slower than generic stats
-  rPath: "Rscript",
-};
-
-// ----------------------------------------------------------------------------
 // Tool Result Envelope
 // ----------------------------------------------------------------------------
+// content[0] is a text block holding a compact JSON string; isError marks
+// failures. Scripts and the workflow parse this shape.
 
 export type DidToolResult = {
   readonly content: ReadonlyArray<{ type: "text"; text: string }>;
   readonly isError?: boolean;
 };
 
+/** Results larger than this are written to disk and replaced by a pointer. */
+export const LARGE_RESULT_CHARS = 100_000;
+export const LARGE_RESULT_PREVIEW_CHARS = 2_000;
+const CHARS_PER_KB = 1024;
+
+function textResult(json: string, isError = false): DidToolResult {
+  const content = [{ type: "text" as const, text: json }];
+  return isError ? { content, isError } : { content };
+}
+
+function persistLargeResult(json: string): DidToolResult {
+  const dir = join(tmpdir(), "did-mcp", "results");
+  mkdirSync(dir, { recursive: true });
+  const filepath = join(dir, `result_${randomBytes(6).toString("hex")}.json`);
+  writeFileSync(filepath, json, "utf-8");
+  const sizeKB = Number((json.length / CHARS_PER_KB).toFixed(1));
+  return textResult(JSON.stringify({
+    _persisted: true,
+    message: `Result too large (${sizeKB}KB). Full output saved to: ${filepath}`,
+    preview_text: `${json.slice(0, LARGE_RESULT_PREVIEW_CHARS)}\n... (truncated)`,
+    original_size_kb: sizeKB,
+    filepath,
+  }));
+}
+
 export function successResult(data: unknown): DidToolResult {
-  const json = JSON.stringify(data, null, 2);
-
-  // Persist to disk if >100KB; return metadata pointer
-  if (json.length > 100_000) {
-    try {
-      const dir = join(tmpdir(), "did-mcp", "results");
-      mkdirSync(dir, { recursive: true });
-      const filepath = join(dir, `result_${cryptoRandomBytes(6).toString("hex")}.json`);
-      writeFileSync(filepath, json, "utf-8");
-
-      const preview = json.slice(0, 2000);
-      const sizeKB = (json.length / 1024).toFixed(1);
-      return {
-        content: [{
-          type: "text" as const,
-          text: JSON.stringify({
-            _persisted: true,
-            message: `Result too large (${sizeKB}KB). Full output saved to: ${filepath}`,
-            preview_text: preview + "\n... (truncated)",
-            original_size_kb: parseFloat(sizeKB),
-            filepath,
-          }, null, 2),
-        }],
-      };
-    } catch {
-      // fall through to inline result if persistence fails
-    }
+  const json = JSON.stringify(data);
+  if (json.length <= LARGE_RESULT_CHARS) return textResult(json);
+  try {
+    return persistLargeResult(json);
+  } catch (error) {
+    console.error(
+      `[did-mcp] could not write large result to disk, returning it inline: ${(error as Error).message}`,
+    );
+    return textResult(json);
   }
-
-  return {
-    content: [{ type: "text", text: json }],
-  };
 }
 
 export function errorResult(
   message: string,
   details?: Record<string, unknown>,
 ): DidToolResult {
-  return {
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify({ error: true, message, ...details }, null, 2),
-      },
-    ],
-    isError: true,
-  };
+  return textResult(JSON.stringify({ error: true, message, ...details }), true);
 }
 
 // ----------------------------------------------------------------------------
-// Reactive Store
+// Store (immutable state, replaced wholesale on every update)
 // ----------------------------------------------------------------------------
 
 export type Store<T> = {
   getState: () => T;
   setState: (updater: (prev: T) => T) => void;
-  subscribe: (listener: () => void) => () => void;
 };
 
 export function createStore<T>(initialState: T): Store<T> {
   let state = initialState;
-  const listeners = new Set<() => void>();
-
   return {
     getState: () => state,
     setState: (updater: (prev: T) => T) => {
-      const next = updater(state);
-      if (Object.is(next, state)) return;
-      state = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+      state = updater(state);
     },
   };
 }

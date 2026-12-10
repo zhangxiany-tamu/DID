@@ -46,8 +46,8 @@ installed signatures, not a validation certificate.
 - did2s now preserves its full covariance matrix matched by coefficient names.
   Power and HonestDiD results can differ from earlier diagonal approximations;
   direct covariance/trim checks and downstream inference smokes passed.
-- Package help now comes from installed R documentation. Historical manuals are
-  labeled fallbacks and need not match these validated versions.
+- Package help now comes from installed R documentation. The historical full
+  manuals were retired in 2.1.0.
 
 - The 2026-09-15 pass revalidated the P0 MCP and skill fallback workflows directly on six DID Examples datasets: Medicaid insurance, Medicaid mortality, teacher collective bargaining, unilateral divorce laws, sentencing enhancements, and bank deregulation.
 - `did2s`, `didimputation`, `staggered`, `DRDID`, and `panelView` are now directly exercised by the maintained audits.

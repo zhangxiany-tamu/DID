@@ -5,16 +5,23 @@
 //   3. Wrong handle-type in did_estimate → clear TS-side error before R call
 //   4. Non-existent handle → clear error
 //   5. did_check_panel with duplicate rows → reports overall_ok=false
+//   6. An undeclared argument → the server rejects it and names it
+//
+// ## Contents
+// - [Setup](#setup)
+// - [Edge-case checks](#edge-case-checks)
 
-import { spawn } from "node:child_process";
+// ## Setup
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync, existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startMcpClient } from "./lib/mcp-client.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(__dirname, "..", "dist", "index.js");
+// DID_MCP_SERVER points the smoke test at another build (default: mcp/dist).
+const SERVER = process.env.DID_MCP_SERVER || resolve(__dirname, "..", "dist", "index.js");
 const FIXTURE = resolve(__dirname, "..", "test", "fixtures", "mpdta.csv");
 
 // Build a canonical-single-cohort slice of mpdta: keep only units whose
@@ -44,74 +51,29 @@ const DUPS = join(tmp, "dups.csv");
   writeFileSync(DUPS, dup);
 }
 
-const proc = spawn("node", [SERVER], {
-  stdio: ["pipe", "pipe", "inherit"],
-  env: { ...process.env, R_PATH: process.env.R_PATH || "Rscript" },
-});
+const OVERALL_TIMEOUT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 60_000;
+let client = null;
 
-let buffer = "";
-const pending = new Map();
-let nextId = 1;
-
-const overall = setTimeout(() => {
+const overall = setTimeout(async () => {
   console.error("FAIL: overall timeout");
-  proc.kill("SIGTERM");
+  await client?.close();
   process.exit(1);
-}, 120_000);
+}, OVERALL_TIMEOUT_MS);
 
-proc.stdout.setEncoding("utf-8");
-proc.stdout.on("data", (chunk) => {
-  buffer += chunk;
-  let idx;
-  while ((idx = buffer.indexOf("\n")) !== -1) {
-    const line = buffer.slice(0, idx).trim();
-    buffer = buffer.slice(idx + 1);
-    if (!line) continue;
-    try {
-      const msg = JSON.parse(line);
-      const handler = pending.get(msg.id);
-      if (handler) { pending.delete(msg.id); handler(msg); }
-    } catch {}
-  }
-});
-
-function send(method, params) {
-  const id = nextId++;
-  return new Promise((resolveP, rejectP) => {
-    const to = setTimeout(() => {
-      pending.delete(id);
-      rejectP(new Error(`timeout ${method}`));
-    }, 60_000);
-    pending.set(id, (msg) => {
-      clearTimeout(to);
-      if (msg.error) rejectP(new Error(msg.error.message));
-      else resolveP(msg.result);
-    });
-    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  });
-}
-
-async function callTool(name, args) {
-  return send("tools/call", { name, arguments: args });
+// Raw result (isError included); arguments still checked against tools/list.
+async function callTool(name, args, options) {
+  return client.callToolRaw(name, args, options);
 }
 async function callToolOk(name, args) {
-  const res = await callTool(name, args);
-  if (res.isError) {
-    throw new Error(`${name} errored unexpectedly: ${res.content?.[0]?.text}`);
-  }
-  return JSON.parse(res.content[0].text);
+  return client.callTool(name, args);
 }
 
+// ## Edge-case checks
 (async () => {
   try {
-    await send("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "smoke-edge", version: "0" },
-    });
-    proc.stdin.write(JSON.stringify({
-      jsonrpc: "2.0", method: "notifications/initialized", params: {},
-    }) + "\n");
+    client = await startMcpClient({ serverPath: SERVER, name: "smoke-edge", echoStderr: true,
+      requestTimeoutMs: REQUEST_TIMEOUT_MS });
 
     // 1. Canonical single-cohort slice → design profile = CANONICAL
     await callToolOk("did_load_panel", {
@@ -152,13 +114,7 @@ async function callToolOk(name, args) {
     }
     console.log("OK bad column name → clear error");
 
-    // 3. Wrong handle type for did_estimate → TS-side error (no R call)
-    const wrongHandle = await callTool("did_estimate", {
-      panel_id: "panel_1",  // this IS a panel — need to reference a non-panel handle
-      estimator: "cs",
-      outcome_var: "lemp",
-    });
-    // Actually panel_1 is valid; let's instead reference a non-existent handle.
+    // 3. Non-existent handle → TS-side error (no R call)
     const missing = await callTool("did_estimate", {
       panel_id: "panel_999", estimator: "cs", outcome_var: "lemp",
     });
@@ -192,14 +148,22 @@ async function callToolOk(name, args) {
     }
     console.log("OK duplicate (id,time) → overall_ok=false");
 
+    // 6. Undeclared arguments are rejected by name (sent unvalidated on purpose)
+    const unknownArg = await callTool("did_power_analysis",
+      { event_study_id: "event_study_1", target_power: [0.8] }, { validate: false });
+    if (!unknownArg.isError || !unknownArg.content[0].text.includes("target_power")) {
+      throw new Error(`undeclared argument should be rejected by name; got: ${unknownArg.content?.[0]?.text}`);
+    }
+    console.log("OK undeclared argument → rejected by name");
+
     console.log("\nALL EDGE CASES PASS");
     clearTimeout(overall);
-    proc.kill("SIGTERM");
+    await client.close();
     process.exit(0);
   } catch (e) {
     console.error("FAIL:", e.message);
     clearTimeout(overall);
-    proc.kill("SIGTERM");
+    await client?.close();
     process.exit(1);
   }
 })();

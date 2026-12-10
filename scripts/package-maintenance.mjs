@@ -13,6 +13,9 @@ import { spawnSync } from 'node:child_process';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REGISTRY = join(ROOT, 'skill/references/package-registry.json');
 export const BASELINE = join(ROOT, 'skill/references/package-api-baseline.json');
+// A documented package has an authored quick start and curated notes. Copied
+// upstream manuals (<package>.md) were retired; agents read installed help.
+export const DOC_SET = ['_quick_start.md', '-additional.md'];
 const START = '// BEGIN GENERATED PACKAGE INVENTORY';
 const END = '// END GENERATED PACKAGE INVENTORY';
 
@@ -30,6 +33,9 @@ export function validateRegistry(registry, root = ROOT) {
     if (p.source === 'github' && !p.repo) throw new Error(`Missing GitHub repository: ${p.name}`);
     if (p.source === 'r-universe' && !/^https:\/\/[\w.-]+\.r-universe\.dev$/.test(p.repository || '')) throw new Error(`Invalid r-universe: ${p.name}`);
     if (typeof p.docs !== 'boolean' || typeof p.role !== 'string') throw new Error(`Missing role/docs: ${p.name}`);
+    // Notes are rendered in a Markdown table cell, so they must stay on one line.
+    if (p.note !== undefined && (typeof p.note !== 'string' || !p.note.trim() || /[|\r\n]/.test(p.note)))
+      throw new Error(`Invalid note (one line, no "|"): ${p.name}`);
     if (!Array.isArray(p.functions) || !Array.isArray(p.estimators)) throw new Error(`Missing function/estimator list: ${p.name}`);
     if (p.internalFunctions !== undefined && !Array.isArray(p.internalFunctions)) throw new Error(`Invalid internal function list: ${p.name}`);
     const functions = [...p.functions, ...(p.internalFunctions || [])];
@@ -41,9 +47,12 @@ export function validateRegistry(registry, root = ROOT) {
       const adapterPackages = { cs: 'did', sa: 'fixest', did2s: 'did2s', bjs: 'didimputation', staggered: 'staggered', drdid: 'DRDID' };
       if (adapterPackages[id] !== p.name) throw new Error(`Estimator ${id} must use ${adapterPackages[id]}`);
     }
-    if (p.docs) for (const suffix of ['.md', '_quick_start.md', '-additional.md']) {
-      if (!existsSync(join(root, 'skill/references/packages', p.name + suffix))) throw new Error(`Missing package reference: ${p.name}${suffix}`);
+    const docs = join(root, 'skill/references/packages');
+    if (p.docs) for (const suffix of DOC_SET) {
+      if (!existsSync(join(docs, p.name + suffix))) throw new Error(`Missing package reference: ${p.name}${suffix}`);
     }
+    if (existsSync(join(docs, `${p.name}.md`)))
+      throw new Error(`Retired full manual present: ${p.name}.md; delete it and use installed help (see PACKAGE_MAINTENANCE.md)`);
   }
   if (estimators.size !== 6) throw new Error('Registry must map all six maintained estimator adapters');
   return registry.packages;
@@ -64,20 +73,22 @@ export function packageIndex(packages) {
     const name = p.docs ? `[${p.name}](packages/${p.name}_quick_start.md)` : `\`${p.name}\``;
     const source = p.source === 'github' ? `[GitHub](https://github.com/${p.repo})` :
       p.source === 'cran' ? `[CRAN](https://cran.r-project.org/package=${p.name})` : `[r-universe](${p.repository})`;
-    return `| ${name} | ${p.priority ?? 'runtime helper'} | ${p.install} | ${p.role} | ${source} |`;
+    return `| ${name} | ${p.priority ?? 'runtime helper'} | ${p.install} | ${p.role} | ${source} | ${p.note ?? ''} |`;
   });
   return ['# Package index', '', '<!-- Generated from package-registry.json; run node scripts/package-maintenance.mjs sync. -->', '',
     'Method priorities describe reviewed workflows. Installation policy is separate:',
     '`required` supports the core runtime; `optional` is installed best-effort;',
-    '`manual` is installed only when needed. This inventory does not pin versions.', '',
-    '| Package | Method priority | Installation | Role | Source |', '|---|---|---|---|---|', ...rows, '',
+    '`manual` is installed only when needed. This inventory does not pin versions.',
+    'Each linked quick start has a `-additional.md` companion with curated caveats;',
+    'notes record upstream status that affects routing.', '',
+    '| Package | Method priority | Installation | Role | Source | Notes |', '|---|---|---|---|---|---|', ...rows, '',
     'For installed help, run `Rscript skill/scripts/package-doc.R PACKAGE [TOPIC]`',
     'from the repository root, or `Rscript scripts/package-doc.R PACKAGE [TOPIC]`',
     'from the installed skill. See [package maintenance](../PACKAGE_MAINTENANCE.md).', ''].join('\n');
 }
 
 export function syncGenerated(packages, check = false) {
-  const workflowPath = join(ROOT, 'workflow/did-analysis.ts');
+  const workflowPath = join(ROOT, 'workflow/did-pipeline.js');
   const current = readFileSync(workflowPath, 'utf8');
   const start = current.indexOf(START), end = current.indexOf(END);
   if (start < 0 || end < start) throw new Error('Workflow is missing package inventory markers');
@@ -85,7 +96,7 @@ export function syncGenerated(packages, check = false) {
   const indexPath = join(ROOT, 'skill/references/package-index.md');
   const index = packageIndex(packages);
   const stale = [];
-  if (current !== next) stale.push('workflow/did-analysis.ts');
+  if (current !== next) stale.push('workflow/did-pipeline.js');
   if (!existsSync(indexPath) || readFileSync(indexPath, 'utf8') !== index) stale.push('skill/references/package-index.md');
   if (check && stale.length) throw new Error(`Generated inventory is stale: ${stale.join(', ')}. Run: node scripts/package-maintenance.mjs sync`);
   if (!check) { if (current !== next) writeFileSync(workflowPath, next); writeFileSync(indexPath, index); }

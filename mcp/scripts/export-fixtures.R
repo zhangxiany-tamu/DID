@@ -6,7 +6,7 @@
 # mcp/test/fixtures/mpdta.csv so the smoke test and vitest unit tests have
 # a deterministic CSV to load. Run once whenever the fixture needs refreshing.
 #
-# Usage:   Rscript mcp/scripts/export-fixtures.R
+# Usage:   Rscript mcp/scripts/export-fixtures.R   (any directory, abs or rel path)
 # ============================================================================
 
 suppressPackageStartupMessages({
@@ -21,7 +21,9 @@ data(mpdta)
 script_dir <- (function() {
   args <- commandArgs(trailingOnly = FALSE)
   file_arg <- sub("^--file=", "", args[grepl("^--file=", args)])
-  if (length(file_arg) > 0) return(dirname(normalizePath(file_arg[1])))
+  # Rscript encodes spaces in the script path as "~+~"; decode them.
+  file_arg <- gsub("~+~", " ", file_arg, fixed = TRUE)
+  if (length(file_arg) > 0) return(dirname(normalizePath(file_arg[1], mustWork = TRUE)))
   getwd()
 })()
 

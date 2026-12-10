@@ -10,6 +10,7 @@ import {
   type HandleType,
   type RuntimeType,
   type RpcObjectCreated,
+  type RpcResponse,
   createSessionState,
   getPersistenceClass,
   createStore,
@@ -32,8 +33,7 @@ export function reserveHandleId(
   store: SessionStore,
   type: HandleType,
 ): string {
-  const state = store.getState();
-  const { id, nextId } = nextHandleId(state, type);
+  const { id, nextId } = nextHandleId(store.getState(), type);
   store.setState((prev) => ({ ...prev, nextId }));
   return id;
 }
@@ -43,22 +43,19 @@ export function registerHandle(
   created: RpcObjectCreated,
   workerId: string,
   createdBy: string,
+  persisted = true,
   runtime: RuntimeType = "r",
 ): ObjectHandle {
-  const state = store.getState();
-  const persistenceClass = getPersistenceClass(created.rClass);
-
   const handle: ObjectHandle = {
     id: created.id,
-    type: created.type as HandleType,
+    type: created.type,
     runtime,
     rClass: created.rClass,
-    persistenceClass,
-    sessionId: state.sessionId,
+    persistenceClass: getPersistenceClass(created.rClass, persisted),
+    sessionId: store.getState().sessionId,
     workerId,
     createdBy,
     createdAt: Date.now(),
-    lastAccessedAt: Date.now(),
     sizeBytes: created.sizeBytes,
     summary: created.summary,
     schema: created.schema,
@@ -72,6 +69,29 @@ export function registerHandle(
   return handle;
 }
 
+/**
+ * Registers every object an R response created. Handles listed in
+ * `persistFailed` are registered as ephemeral: they work until their worker
+ * exits but cannot be restored afterwards.
+ */
+export function registerCreatedHandles(
+  store: SessionStore,
+  response: RpcResponse,
+  workerId: string,
+  createdBy: string,
+): readonly ObjectHandle[] {
+  const failed = new Set(response.persistFailed ?? []);
+  if (failed.size > 0) {
+    console.error(
+      `[did-mcp] ${createdBy}: snapshot failed for ${[...failed].join(", ")}; ` +
+        "these handles will not survive a worker restart.",
+    );
+  }
+  return (response.objectsCreated ?? []).map((created) =>
+    registerHandle(store, created, workerId, createdBy, !failed.has(created.id)),
+  );
+}
+
 export function getHandle(
   store: SessionStore,
   id: string,
@@ -80,13 +100,11 @@ export function getHandle(
 }
 
 export function dropHandle(store: SessionStore, id: string): boolean {
-  const state = store.getState();
-  if (!state.handles.has(id)) return false;
-  store.setState((prev) => {
-    const next = new Map(prev.handles);
-    next.delete(id);
-    return { ...prev, handles: next };
-  });
+  if (!store.getState().handles.has(id)) return false;
+  store.setState((prev) => ({
+    ...prev,
+    handles: new Map([...prev.handles].filter(([key]) => key !== id)),
+  }));
   return true;
 }
 
@@ -98,32 +116,38 @@ export function updateHandlesWorkerId(
   store: SessionStore,
   newWorkerId: string,
 ): void {
-  store.setState((prev) => {
-    const newHandles = new Map<string, ObjectHandle>();
-    for (const [id, h] of prev.handles) {
-      newHandles.set(id, { ...h, workerId: newWorkerId });
-    }
-    return { ...prev, handles: newHandles };
-  });
+  store.setState((prev) => ({
+    ...prev,
+    handles: new Map(
+      [...prev.handles].map(([id, h]) => [id, { ...h, workerId: newWorkerId }]),
+    ),
+  }));
+}
+
+function handleIdsWithPersistence(
+  store: SessionStore,
+  persistenceClass: ObjectHandle["persistenceClass"],
+): string[] {
+  return listHandles(store)
+    .filter((h) => h.persistenceClass === persistenceClass)
+    .map((h) => h.id);
 }
 
 export function getSerializableHandleIds(store: SessionStore): string[] {
-  const handles = store.getState().handles;
-  return [...handles.values()]
-    .filter((h) => h.persistenceClass === "serializable")
-    .map((h) => h.id);
+  return handleIdsWithPersistence(store, "serializable");
+}
+
+export function getEphemeralHandleIds(store: SessionStore): string[] {
+  return handleIdsWithPersistence(store, "ephemeral");
 }
 
 export function markHandlesLost(
   store: SessionStore,
-  lostIds: string[],
+  lostIds: readonly string[],
 ): void {
-  const lostSet = new Set(lostIds);
-  store.setState((prev) => {
-    const newHandles = new Map(prev.handles);
-    for (const id of lostSet) {
-      newHandles.delete(id);
-    }
-    return { ...prev, handles: newHandles };
-  });
+  const lost = new Set(lostIds);
+  store.setState((prev) => ({
+    ...prev,
+    handles: new Map([...prev.handles].filter(([id]) => !lost.has(id))),
+  }));
 }

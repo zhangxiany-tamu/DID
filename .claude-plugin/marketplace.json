@@ -1,0 +1,22 @@
+{
+  "name": "did-analysis",
+  "owner": {
+    "name": "Xianyang Zhang"
+  },
+  "description": "Modern Difference-in-Differences workflows in R for Claude Code.",
+  "plugins": [
+    {
+      "name": "did-analysis",
+      "source": "./",
+      "description": "Skill, R-backed MCP server, and reviewed multi-agent workflow for modern Difference-in-Differences analysis in R.",
+      "category": "data-science",
+      "tags": [
+        "difference-in-differences",
+        "econometrics",
+        "causal-inference",
+        "event-study",
+        "r"
+      ]
+    }
+  ]
+}

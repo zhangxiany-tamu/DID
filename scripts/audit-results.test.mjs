@@ -1,20 +1,31 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   AUDIT_ESTIMATORS,
-  scoreEstimators,
+  BACON_FORBIDDEN_TYPES,
+  TWFE_BANDS,
+  baconForbiddenPct,
+  classifyTwfe,
   scoreCsBenchmark,
+  scoreDesign,
+  scoreEstimators,
+  scoreHonest,
+  scorePower,
+  scoreTwfeSeverity,
   summarizeAudit,
 } from "./audit-results.mjs";
+import { AUDIT_SETTINGS, EXAMPLE_BENCHMARKS } from "./did-examples-lib.mjs";
+import { writeSyntheticExamples } from "./fixtures/did-examples-synthetic.mjs";
 
 // ## Contents
 // - [Estimator coverage](#estimator-coverage)
 // - [CS benchmark](#cs-benchmark)
+// - [Design, TWFE, power and HonestDiD scoring](#design-twfe-power-and-honestdid-scoring)
 // - [Audit outcome and process status](#audit-outcome-and-process-status)
 // - [Fallback driver regression](#fallback-driver-regression)
 
@@ -46,14 +57,17 @@ test("a successful RPC with missing or nonfinite ATT cannot count as coverage", 
   }
 });
 
-test("bank SA failure is explicit and cannot exempt another estimator or dataset", () => {
+test("the bank SA exception comes from the benchmark table and cannot exempt another estimator or dataset", () => {
   const attempts = allAttempts();
   attempts[1] = { estimator: "sa", ok: false, error: "rank deficient" };
   const bank = scoreEstimators("bank-deregulation", attempts);
   assert.equal(bank.status, "PASS");
   assert.equal(bank.passed, 4);
   assert.equal(bank.estimators.sa.status, "EXPECTED_FAILURE");
+  assert.match(bank.estimators.sa.detail, /only never-treated unit is Iowa/);
+  assert.doesNotMatch(bank.estimators.sa.detail, /no never-treated/);
   assert.equal(scoreEstimators("medicaid-insurance", attempts).status, "FAIL");
+  assert.equal(scoreEstimators("bank-deregulation", attempts, {}).status, "FAIL");
   attempts[2] = { estimator: "bjs", ok: false };
   assert.equal(scoreEstimators("bank-deregulation", attempts).status, "FAIL");
 });
@@ -83,6 +97,90 @@ test("CS range and confidence interval expectations stay enforceable", () => {
   assert.equal(scoreCsBenchmark({ att: 0.07, ci: [-0.01, 0.15], coversZero: false }).status, "FAIL");
   assert.equal(scoreCsBenchmark({ att: 0.07, ci: [undefined, undefined], coversZero: false }).status, "FAIL");
   assert.equal(scoreCsBenchmark({ att: 0.07, ci: [0.1, -0.1], coversZero: true }).status, "FAIL");
+});
+
+// ## Design, TWFE, power and HonestDiD scoring
+
+test("design scoring checks staggered timing, route and the declared never-treated group", () => {
+  const bank = EXAMPLE_BENCHMARKS["bank-deregulation"];
+  assert.equal(scoreDesign({ timing: "STAGGERED", route: "STAGGERED", neverTreated: 1 }, bank).status, "PASS");
+  assert.equal(scoreDesign({ timing: "STAGGERED", neverTreated: 1 }, bank).status, "PASS");
+  assert.equal(scoreDesign({ timing: "STAGGERED", neverTreated: 0 }, bank).status, "FAIL");
+  assert.equal(scoreDesign({ timing: "CANONICAL", neverTreated: 1 }, bank).status, "FAIL");
+  assert.equal(scoreDesign({ timing: "STAGGERED", route: "CANONICAL", neverTreated: 1 }, bank).status, "FAIL");
+  assert.equal(scoreDesign({ timing: "STAGGERED", neverTreated: undefined }, bank).status, "FAIL");
+});
+
+test("TWFE classification mirrors the MCP: worst of Bacon and all three weight measures", () => {
+  const clean = { sum_minus: 0, nr_plus: 160, nr_minus: 0, beta: 0.07, sensibility: 0.21 };
+  assert.equal(classifyTwfe({ baconPct: 5.8, weights: clean }).overall, "MINIMAL");
+  assert.equal(classifyTwfe({ baconPct: 56.7, weights: clean }).overall, "SEVERE");
+  assert.equal(classifyTwfe({ baconPct: 5, weights: { ...clean, sum_minus: -0.02 } }).weights, "MILD");
+  assert.equal(classifyTwfe({ baconPct: 5, weights: { ...clean, sum_minus: -0.2 } }).overall, "SEVERE");
+  assert.equal(classifyTwfe({ baconPct: 5, weights: { ...clean, nr_minus: 60 } }).weights, "MODERATE");
+  assert.equal(classifyTwfe({ baconPct: 5, weights: { ...clean, sensibility: 0.05 } }).weights, "MODERATE");
+  assert.equal(classifyTwfe({ baconPct: 5, weights: { ...clean, sensibility: 0.03 } }).weights, "SEVERE");
+  assert.equal(classifyTwfe({ baconPct: 25, weights: null }).overall, "MILD");
+  assert.equal(classifyTwfe({ weights: null }).overall, "UNKNOWN");
+  assert.equal(classifyTwfe({ baconPct: 10, weights: { sum_minus: null } }).overall, "MINIMAL");
+  assert.equal(baconForbiddenPct({ "Treated vs Untreated": 0.7, "Later vs Earlier Treated": 0.2,
+    "Later vs Always Treated": 0.1 }), 30.000000000000004);
+  assert.ok(Number.isNaN(baconForbiddenPct({})));
+  assert.equal(scoreTwfeSeverity("MILD", ["MINIMAL", "MILD"]).status, "PASS");
+  assert.equal(scoreTwfeSeverity("SEVERE", ["MINIMAL", "MILD"]).status, "FAIL");
+});
+
+test("TWFE bands and forbidden comparison types match mcp/r/step2_twfe.R", () => {
+  const source = readFileSync(fileURLToPath(new URL("../mcp/r/step2_twfe.R", import.meta.url)), "utf8");
+  const rVector = (name) => {
+    const match = source.match(new RegExp(`^${name} <- c\\(([^)]*)\\)`, "m"));
+    assert.ok(match, `${name} not found in mcp/r/step2_twfe.R; update scripts/audit-results.mjs to match`);
+    return match[1];
+  };
+  const bands = (name) => Object.fromEntries(rVector(name).split(",")
+    .map((pair) => pair.split("=").map((s) => s.trim())).map(([k, v]) => [k, Number(v)]));
+  assert.deepEqual(bands("BACON_PCT_BANDS"), { ...TWFE_BANDS.baconForbiddenPct });
+  assert.deepEqual(bands("NEG_WEIGHT_SUM_BANDS"), { ...TWFE_BANDS.negativeWeightSum });
+  assert.deepEqual(bands("NEG_CELL_SHARE_BANDS"), { ...TWFE_BANDS.negativeCellSharePct });
+  assert.deepEqual(bands("SENSITIVITY_RATIO_BANDS"), { ...TWFE_BANDS.sensitivityRatio });
+  assert.deepEqual(JSON.parse(`[${rVector("BACON_FORBIDDEN_TYPES")}]`), [...BACON_FORBIDDEN_TYPES]);
+});
+
+test("HonestDiD breakdown bisection steps match mcp/r/step5_sensitivity.R", () => {
+  const source = readFileSync(fileURLToPath(new URL("../mcp/r/step5_sensitivity.R", import.meta.url)), "utf8");
+  const steps = Number(source.match(/^BREAKDOWN_BISECTION_STEPS <- (\d+)L?/m)?.[1]);
+  assert.equal(steps, AUDIT_SETTINGS.honestBisectionSteps);
+});
+
+test("power scoring needs every target power and at least one finite positive slope", () => {
+  const slopes = [{ target_power: 0.5, slope: 0.01 }, { target_power: 0.8, slope: 0.02 }];
+  assert.equal(scorePower(slopes).status, "PASS");
+  assert.equal(scorePower([{ target_power: 0.5, slope: null }, { target_power: 0.8, slope: 0.02 }]).status, "PASS");
+  assert.equal(scorePower([slopes[0]]).status, "FAIL");
+  assert.equal(scorePower([{ target_power: 0.5, slope: null }, { target_power: 0.8, slope: null }]).status, "FAIL");
+  assert.equal(scorePower(undefined).status, "FAIL");
+});
+
+test("HonestDiD scoring enforces the breakdown, censoring and post-average target contract", () => {
+  const grid = AUDIT_SETTINGS.honestMbarGrid;
+  const robust = grid.map((Mbar) => ({ Mbar, lb: 0.01 - Mbar / 10, ub: 0.1 + Mbar / 10 }));
+  const ok = { robust, breakdown_M: 0.05, breakdown_censored: false, significant_original: true,
+    target: "post_average", target_label: "average of post-period effects e=0..5", l_vec: Array(6).fill(1 / 6) };
+  assert.equal(scoreHonest(ok).status, "PASS");
+  assert.equal(scoreHonest(ok, { breakdownInGrid: true }).status, "PASS");
+  const censored = { ...ok, breakdown_M: Math.max(...grid), breakdown_censored: true };
+  assert.equal(scoreHonest(censored).status, "PASS");
+  assert.equal(scoreHonest(censored, { breakdownInGrid: true }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, breakdown_censored: true }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, significant_original: false, breakdown_M: 0 }).status, "PASS");
+  assert.equal(scoreHonest({ ...ok, significant_original: false }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, breakdown_M: null }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, breakdown_M: 99 }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, target: "first_post" }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, l_vec: [1, 0, 0, 0, 0, 0] }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, robust: [] }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, robust: [{ Mbar: 0, lb: 0.2, ub: 0.1 }] }).status, "FAIL");
+  assert.equal(scoreHonest({ ...ok, significant_original: undefined }).status, "FAIL");
 });
 
 // ## Audit outcome and process status
@@ -135,76 +233,120 @@ test("audit outcome produces an actual nonzero child exit after output is writte
 
 // ## Fallback driver regression
 
-test("fallback CLI writes reports and fails for failed cells, R failure, and absent or invalid output", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "did-audit-gates-"));
-  const examples = join(fixture, "examples");
-  const fakeR = join(fixture, "fake-r.mjs");
-  const driver = fileURLToPath(new URL("../skill/scripts/audit-skill-recipes.mjs", import.meta.url));
-  // Empty CSVs suffice: this exercises preparation and driver/report wiring,
-  // while the fake R process supplies deterministic recipe results.
-  for (const relative of [
-    "medicaid-insurance/ehec_data.csv", "medicaid-mortality/county_mortality_data.csv",
-    "teacher-bargaining/paglayan_dataset.csv", "divorce-laws/divorce_data.csv",
-    "sentencing-laws/sentencing_data.csv", "bank-deregulation/bank_deregulation_data.csv",
-  ]) {
-    const path = join(examples, relative);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, "fixture_header\n");
-  }
-  writeFileSync(fakeR, `#!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+// Stands in for Rscript: `fake-r --vanilla <script> <config> <output>`.
+const FAKE_R = `#!/usr/bin/env node
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+const [, , vanilla, script, configPath, output] = process.argv;
 const mode = process.env.DID_TEST_R_MODE;
-const output = process.argv[4];
+const configs = JSON.parse(readFileSync(configPath, 'utf8')).datasets;
+appendFileSync(process.env.DID_TEST_R_LOG, JSON.stringify({ vanilla, script, names: configs.map((c) => c.name) }) + '\\n');
 if (mode === 'missing-output') process.exit(0);
 if (mode === 'malformed-output') { writeFileSync(output, '{'); process.exit(0); }
-const configs = JSON.parse(readFileSync(process.argv[3], 'utf8')).datasets;
-const block = value => ({ ok: true, value });
-const results = Object.fromEntries(configs.map(cfg => [cfg.name, {
-  step1: { balanced: block({ n_units: 2, n_times: 2, n_rows: 4, balanced: true }),
-    cohorts: block({ cohorts: { 2014: 1 } }), panelview: block({ plot_ok: true }) },
-  step2: { bacon: block({}), bacon_summary: { weights_sum: 1 }, weights: block({}) },
-  step3: Object.fromEntries(['cs', 'sa', 'bjs', 'did2s', 'staggered'].map(est => [est,
-    mode === 'failed-cell' && est === 'cs' ? { ok: false, error: 'broken API' } :
-      block({ att: 0.07, att_dynamic: 0.07 })])),
-  step4: block({ slope_50: 0.1, slope_80: 0.2 }),
-  step5: block({ robust: [{ lb: 0, ub: 0.1 }], n_pre: 2, n_post: 2 }),
-}]));
+if (mode === 'crash-teacher' && configs[0].name === 'teacher-bargaining') process.exit(9);
+const NUMBERS = {
+  'medicaid-insurance': [0.07, 0.03, 0.11, 5], 'medicaid-mortality': [1.2, -0.4, 2.8, 5],
+  'teacher-bargaining': [0.01, -0.05, 0.07, 20], 'divorce-laws': [-0.04, -0.3, 0.2, 20],
+  'sentencing-laws': [-0.15, -0.3, 0.0, 15], 'bank-deregulation': [0.01, -0.02, 0.04, 55],
+};
+const block = (value) => ({ ok: true, value, warnings: [] });
+const results = Object.fromEntries(configs.map((cfg) => {
+  const [att, lo, hi, bacon] = NUMBERS[cfg.name];
+  const grid = cfg.settings.mbar_grid;
+  return [cfg.name, {
+    step1: { cohorts: block({ timing: 'STAGGERED', n_never_units: 1 }), panelview: block({ plot_ok: true }) },
+    step2: { bacon: block({ forbidden_pct: bacon }),
+      weights: block({ sum_plus: 1, sum_minus: 0, nr_plus: 50, nr_minus: 0, beta: 0.1, sensibility: 0.5 }) },
+    step3: Object.fromEntries(['cs', 'sa', 'bjs', 'did2s', 'staggered'].map((est) => [est,
+      mode === 'failed-cell' && est === 'cs' ? { ok: false, error: 'broken API' } :
+        block({ att, se: 0.01, ci_lower: lo, ci_upper: hi })])),
+    step4: block({ slopes: cfg.settings.power_targets.map((p) => ({ target_power: p, slope: p / 10 })) }),
+    step5: block({ robust: grid.map((Mbar) => ({ Mbar, lb: 0.02 - Mbar, ub: 0.1 + Mbar })), breakdown_M: 0,
+      breakdown_censored: false, significant_original: true, target: cfg.settings.honest_target,
+      l_vec: [0.2, 0.2, 0.2, 0.2, 0.2] }),
+  }];
+}));
 writeFileSync(output, JSON.stringify({ results }));
 process.exitCode = mode === 'failed-r' ? 7 : 0;
-`);
-  chmodSync(fakeR, 0o755);
+`;
+
+function runFallbackDriver(fixture, mode) {
+  const output = join(fixture, `out-${mode}`);
+  const log = join(fixture, `r-${mode}.jsonl`);
+  const driver = fileURLToPath(new URL("../skill/scripts/audit-skill-recipes.mjs", import.meta.url));
+  const proc = spawnSync(process.execPath, [driver, "--examples-dir", join(fixture, "examples")], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      PATH: `${dirname(process.execPath)}:${process.env.PATH || ""}`,
+      DID_EXAMPLES_DIR: join(fixture, "nowhere"),
+      DID_SKILL_VALIDATION_OUTPUT_DIR: output,
+      DID_TEST_R_MODE: mode,
+      DID_TEST_R_LOG: log,
+      R_PATH: mode === "missing-r" ? join(fixture, "not-an-executable") : join(fixture, "fake-r.mjs"),
+    },
+  });
+  const reports = readdirSync(output);
+  const report = JSON.parse(readFileSync(join(output, reports.find((n) => n.endsWith(".json"))), "utf8"));
+  const invocations = mode === "missing-r" ? [] :
+    readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  rmSync(report.tmp_dir, { recursive: true, force: true });
+  return { proc, report, reports, invocations };
+}
+
+test("fallback driver: one Rscript per dataset, shared scoring, reports for every failure mode", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "did audit gates "));
+  writeSyntheticExamples(join(fixture, "examples"));
+  writeFileSync(join(fixture, "fake-r.mjs"), FAKE_R);
+  chmodSync(join(fixture, "fake-r.mjs"), 0o755);
   try {
-    for (const mode of ["pass", "failed-cell", "failed-r", "missing-r", "missing-output", "malformed-output"]) {
-      const output = join(fixture, mode);
-      const proc = spawnSync(process.execPath, [driver], {
-        encoding: "utf8",
-        timeout: 10_000,
-        env: {
-          ...process.env,
-          PATH: `${dirname(process.execPath)}:${process.env.PATH || ""}`,
-          DID_EXAMPLES_DIR: examples,
-          DID_SKILL_VALIDATION_OUTPUT_DIR: output,
-          DID_TEST_R_MODE: mode,
-          R_PATH: mode === "missing-r" ? join(fixture, "not-an-executable") : fakeR,
-        },
-      });
-      assert.equal(proc.status, mode === "pass" ? 0 : 1, `${mode}: ${proc.stderr}`);
-      const reports = readdirSync(output);
-      assert.ok(reports.some((name) => name.endsWith(".md")), mode);
-      const report = JSON.parse(readFileSync(join(output, reports.find((name) => name.endsWith(".json"))), "utf8"));
-      try {
-        assert.equal(report.outcome.status, mode === "pass" ? "PASS" : "FAIL", mode);
-        if (mode === "failed-r") {
-          assert.equal(report.outcome.counts.PASS, 30);
-          assert.ok(report.outcome.failures.some((failure) => failure.kind === "execution"));
-        }
-        if (mode === "failed-cell") {
-          assert.equal(report.scored["medicaid-insurance"].s3.coverage.estimators.cs.status, "FAIL");
-        }
-      } finally {
-        rmSync(report.tmp_dir, { recursive: true, force: true });
-      }
+    const expectations = {
+      "pass": (r) => {
+        assert.equal(r.report.outcome.counts.PASS, 30);
+        assert.equal(r.invocations.length, 6);
+        assert.ok(r.invocations.every((i) => i.vanilla === "--vanilla" && i.names.length === 1));
+        assert.match(r.invocations[0].script, /skill\/scripts\/audit-skill-recipes\.R$/);
+      },
+      "failed-cell": (r) => assert.equal(r.report.scored["medicaid-insurance"].s3.coverage.estimators.cs.status, "FAIL"),
+      "failed-r": (r) => {
+        assert.equal(r.report.outcome.counts.PASS, 30);
+        assert.ok(r.report.outcome.failures.some((f) => f.kind === "execution" && /status 7/.test(f.detail)));
+      },
+      "crash-teacher": (r) => {
+        assert.equal(r.report.status, "complete");
+        assert.equal(r.report.outcome.counts.PASS, 25);
+        assert.match(r.report.scored["teacher-bargaining"].s1.detail, /no recipe output/);
+        assert.equal(r.report.scored["bank-deregulation"].s5.status, "PASS");
+      },
+      "missing-r": (r) => {
+        assert.equal(r.report.status, "aborted");
+        assert.match(r.report.fatal_error, /Rscript not found/);
+      },
+      "missing-output": (r) => assert.ok(r.report.execution_errors.every((e) => /wrote no output/.test(e))),
+      "malformed-output": (r) => assert.ok(r.report.execution_errors.some((e) => /cannot parse R output/.test(e))),
+    };
+    for (const [mode, check] of Object.entries(expectations)) {
+      const result = runFallbackDriver(fixture, mode);
+      assert.equal(result.proc.status, mode === "pass" ? 0 : 1, `${mode}: ${result.proc.stderr}`);
+      assert.ok(result.reports.some((name) => name.endsWith(".md")), mode);
+      assert.equal(result.report.outcome.status, mode === "pass" ? "PASS" : "FAIL", mode);
+      check(result);
     }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("fallback driver fails early with the expected file list when the data are missing", () => {
+  const driver = fileURLToPath(new URL("../skill/scripts/audit-skill-recipes.mjs", import.meta.url));
+  const fixture = mkdtempSync(join(tmpdir(), "did-audit-nodata-"));
+  try {
+    const proc = spawnSync(process.execPath, [driver, "--examples-dir", fixture, "--output-dir", join(fixture, "out")],
+      { encoding: "utf8", timeout: 10_000 });
+    assert.equal(proc.status, 1);
+    assert.match(proc.stderr, /medicaid-insurance\/ehec_data\.csv/);
+    const report = readdirSync(join(fixture, "out")).find((n) => n.endsWith(".json"));
+    assert.equal(JSON.parse(readFileSync(join(fixture, "out", report), "utf8")).status, "aborted");
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

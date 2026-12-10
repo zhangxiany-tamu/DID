@@ -7,7 +7,8 @@
 #   * honest_did_result → robust CIs vs M (relative_magnitudes or smoothness),
 #     with the original (non-robust) CI overlaid as a reference band.
 #
-# Output is a PNG on disk under tempdir()/did-mcp-plots, handle-keyed. The
+# Output is a PNG on disk under did_output_dir("did-mcp-plots") (the
+# per-session DID_MCP_OUTPUT_DIR, which outlives workers), handle-keyed. The
 # `plot_file` metadata record is stored in the object store so the handle
 # survives worker recycle (same pattern as step1_plots.R).
 # ============================================================================
@@ -114,10 +115,7 @@ dispatch_plot <- function(id, params) {
       p <- plot_honest_sensitivity(obj, title, xlab, ylab)
     }
 
-    plots_dir <- file.path(tempdir(), "did-mcp-plots")
-    if (!dir.exists(plots_dir)) {
-      dir.create(plots_dir, recursive = TRUE, showWarnings = FALSE)
-    }
+    plots_dir <- did_output_dir("did-mcp-plots")
     path <- file.path(plots_dir, paste0(handle_id, ".png"))
     grDevices::png(filename = path, width = width, height = height,
                    units = "in", res = 150)

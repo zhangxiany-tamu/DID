@@ -2,151 +2,98 @@
 // did-mcp — did_honest_sensitivity tool
 // ============================================================================
 // Takes an `event_study` handle (from did_extract_event_study) and runs
-// HonestDiD::createSensitivityResults_relativeMagnitudes (default) or
-// createSensitivityResults (smoothness) plus constructOriginalCS. Returns an
-// `honest_result` handle and a standardized payload: robust CIs per M,
-// original (non-robust) CI, and the breakdown M (the smallest M at which the
-// robust CI includes zero, or NA if the effect is robust to every tested M).
+// HonestDiD relative-magnitudes (default) or smoothness sensitivity plus
+// constructOriginalCS, all for one target parameter (l_vec). Returns an
+// `honest_result` handle and a payload with robust CIs per M, the original
+// CI and the breakdown M.
 
-import type { WorkerPool } from "../engine/workerPool.js";
-import {
-  getHandle,
-  registerHandle,
-  reserveHandleId,
-  type SessionStore,
-} from "../engine/session.js";
-import {
-  type DidToolResult,
-  successResult,
-  errorResult,
-} from "../types.js";
+import { z } from "zod";
+import { LONG_TOOL_TIMEOUT_MS } from "../config.js";
+import { reserveHandleId } from "../engine/session.js";
+import { definedFields, requireHandle, runRTool } from "./common.js";
+import { ADDITIVE, defineTool } from "./registry.js";
+import { EVENT_STUDY_ID, eventTime } from "./schemas.js";
 
-export const DID_HONEST_SENSITIVITY_SCHEMA = {
-  type: "object" as const,
-  properties: {
-    event_study_id: {
-      type: "string",
-      description:
-        "Handle id of an event_study (e.g. 'event_study_1') from did_extract_event_study.",
-    },
-    method: {
-      type: "string",
-      enum: ["relative_magnitudes", "smoothness"],
-      description:
-        "relative_magnitudes (default): bound post-trend violations by Mbar × max pre-trend violation. smoothness: bound second differences of the trend by M.",
-    },
-    Mbarvec: {
-      type: "array",
-      items: { type: "number" },
-      description:
-        "Vector of Mbar values for method='relative_magnitudes'. Default: seq(0.5, 2, by=0.5).",
-    },
-    Mvec: {
-      type: "array",
-      items: { type: "number" },
-      description:
-        "Vector of M (smoothness) values for method='smoothness'. Default: c(0, 0.01, 0.02, 0.03).",
-    },
-    smoothness_method: {
-      type: "string",
-      enum: ["FLCI", "Conditional", "C-F", "C-LF"],
-      description:
-        "Inference method for smoothness. Default: 'FLCI' (fixed-length CIs).",
-    },
-    reference_period: {
-      type: "number",
-      description:
-        "Omitted event time in the event study. Default -1. If tVec contains this value it is dropped before running sensitivity.",
-    },
-    max_pre_periods: {
-      type: "number",
-      description:
-        "Max number of pre-treatment periods to keep (closest-to-zero retained). Default 5. Pass a large value to disable. HonestDiD scales poorly with n_pre; 10-pre ≈ 70s/Mbar.",
-    },
-    max_post_periods: {
-      type: "number",
-      description:
-        "Max number of post-treatment periods to keep (earliest retained). Default 5. Pass a large value to disable.",
-    },
-  },
-  required: ["event_study_id"],
-};
+const FORWARDED_OPTIONS = [
+  "method",
+  "Mbarvec",
+  "Mvec",
+  "smoothness_method",
+  "reference_period",
+  "max_pre_periods",
+  "max_post_periods",
+  "target",
+  "l_vec",
+  "refine_breakdown",
+] as const;
 
-export type DidHonestSensitivityInput = {
-  event_study_id: string;
-  method?: "relative_magnitudes" | "smoothness";
-  Mbarvec?: number[];
-  Mvec?: number[];
-  smoothness_method?: string;
-  reference_period?: number;
-  max_pre_periods?: number;
-  max_post_periods?: number;
-};
+const mGrid = (description: string) => z.array(z.number().nonnegative()).min(1).describe(description);
 
-export async function executeDidHonestSensitivity(
-  input: DidHonestSensitivityInput,
-  workerPool: WorkerPool,
-  sessionStore: SessionStore,
-): Promise<DidToolResult> {
-  try {
-    const handle = getHandle(sessionStore, input.event_study_id);
-    if (!handle) {
-      return errorResult(`event_study handle '${input.event_study_id}' not found`);
-    }
-    if (handle.type !== "event_study") {
-      return errorResult(
-        `handle '${input.event_study_id}' is a ${handle.type}, expected event_study`,
-      );
-    }
-
-    const resultHandleId = reserveHandleId(sessionStore, "honest_result");
-
-    const params: Record<string, unknown> = {
+export const didHonestSensitivityTool = defineTool({
+  name: "did_honest_sensitivity",
+  description:
+    "Step 5: HonestDiD robust sensitivity analysis. Takes an `event_study` handle; returns robust confidence intervals under relative-magnitude (default) or smoothness restrictions on pre-trend violations, plus the original (non-robust) CI, for one target parameter: the average of the post-period effects by default (target='first_post' or a custom l_vec also available; the result names it in target/target_label). breakdown_M is the largest tested M whose robust CI excludes zero; it is 0 when the original CI already includes zero (significant_original=false), and breakdown_censored=true means every tested M excluded zero, so the true breakdown is at least breakdown_M. Registers an `honest_result` handle.",
+  inputSchema: z.strictObject({
+    event_study_id: EVENT_STUDY_ID,
+    method: z
+      .enum(["relative_magnitudes", "smoothness"])
+      .optional()
+      .describe(
+        "relative_magnitudes (default): bound post-trend violations by Mbar x max pre-trend violation. smoothness: bound second differences of the trend by M.",
+      ),
+    Mbarvec: mGrid(
+      "Mbar values for method='relative_magnitudes'. Default: 0, 0.5, 1, 1.5, 2.",
+    ).optional(),
+    Mvec: mGrid(
+      "M values for method='smoothness' (outcome units). Default: HonestDiD's data-driven grid.",
+    ).optional(),
+    smoothness_method: z
+      .enum(["FLCI", "Conditional", "C-F", "C-LF"])
+      .optional()
+      .describe("Inference method for smoothness. Default: 'FLCI' (fixed-length CIs)."),
+    reference_period: eventTime(
+      "Omitted event time in the event study. Default: the event-study handle's reference_period (-1 if the handle has none); a different value triggers a warning. Pre = tVec < reference, post = tVec > reference; if tVec contains this value it is dropped. Anticipation periods (reference < e < 0) stay in the post block with weight 0 in the target.",
+    ).optional(),
+    max_pre_periods: z
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "Max number of pre-treatment periods to keep (closest-to-zero retained). Default 5. Pass a large value to disable. HonestDiD scales poorly with n_pre; 10-pre is about 70 s per Mbar.",
+      ),
+    max_post_periods: z
+      .int()
+      .positive()
+      .optional()
+      .describe("Max number of post-treatment periods to keep (earliest retained). Default 5. Pass a large value to disable."),
+    target: z
+      .enum(["post_average", "first_post"])
+      .default("post_average")
+      .describe(
+        "Target parameter for the original CI, robust CIs and breakdown: post_average (default, equal weights on the kept post periods) or first_post (the first post-period effect, HonestDiD's own default). Ignored when l_vec is given.",
+      ),
+    l_vec: z
+      .array(z.number())
+      .min(1)
+      .optional()
+      .describe(
+        "Custom weights over the kept post-treatment periods (one per period, earliest first). Overrides target.",
+      ),
+    refine_breakdown: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Bisect between the last tested M whose CI excludes zero and the first that covers it, to sharpen breakdown_M. Default true.",
+      ),
+  }),
+  timeoutMs: LONG_TOOL_TIMEOUT_MS,
+  annotations: ADDITIVE,
+  handler: async (input, ctx) => {
+    requireHandle(ctx.store, input.event_study_id, ["event_study"], "event_study");
+    return runRTool(ctx, "honest_sensitivity", {
       event_study_id: input.event_study_id,
-      handle_id: resultHandleId,
-    };
-    if (input.method) params.method = input.method;
-    if (input.Mbarvec) params.Mbarvec = input.Mbarvec;
-    if (input.Mvec) params.Mvec = input.Mvec;
-    if (input.smoothness_method) params.smoothness_method = input.smoothness_method;
-    if (input.reference_period !== undefined) {
-      params.reference_period = input.reference_period;
-    }
-    if (input.max_pre_periods !== undefined) {
-      params.max_pre_periods = input.max_pre_periods;
-    }
-    if (input.max_post_periods !== undefined) {
-      params.max_post_periods = input.max_post_periods;
-    }
-
-    const response = await workerPool.call("honest_sensitivity", params);
-
-    if (response.error) {
-      return errorResult(response.error.message, {
-        code: response.error.code,
-        suggestion: response.error.suggestion,
-        traceback: response.error.traceback,
-      });
-    }
-
-    const workerId = workerPool.activeWorkerId ?? "unknown";
-    if (response.objectsCreated) {
-      for (const created of response.objectsCreated) {
-        registerHandle(
-          sessionStore,
-          created,
-          workerId,
-          "did_honest_sensitivity",
-        );
-      }
-    }
-
-    return successResult({
-      ...(response.result as object),
-      warnings: response.warnings ?? [],
-      stdout: response.stdout ?? [],
+      handle_id: reserveHandleId(ctx.store, "honest_result"),
+      ...definedFields(input, FORWARDED_OPTIONS),
     });
-  } catch (e) {
-    return errorResult(`did_honest_sensitivity failed: ${(e as Error).message}`);
-  }
-}
+  },
+});

@@ -193,20 +193,22 @@ Use the did-analysis skill on a non-binary or reversible treatment example from 
 
 ## Package maintenance checks
 
-Use Node 22 and the analysis R environment. From the repo root:
+Use Node 22 or 24 and the analysis R environment. From the repo root:
 
 ```bash
+node --test scripts/*.test.mjs
 node scripts/package-maintenance.mjs check
 node scripts/package-maintenance.mjs status --api
+Rscript --vanilla skill/scripts/tests/package-doc.test.R
 cd mcp
 npm run test:maintenance
 npm run build
 npm test
 npm run smoke:all
 npm run smoke:recycle
-npm run validate:real
-node scripts/audit-mcp-matrix.mjs
-node ../skill/scripts/audit-skill-recipes.mjs
+npm run validate:real -- --examples-dir /path/to/did-examples
+node scripts/audit-mcp-matrix.mjs --examples-dir /path/to/did-examples
+node ../skill/scripts/audit-skill-recipes.mjs --examples-dir /path/to/did-examples
 ```
 
 A nonzero status command means inspect the reported drift or failure, not upgrade
@@ -215,15 +217,39 @@ packages automatically. Full API inspection loads installed namespaces. Use
 [package maintenance](PACKAGE_MAINTENANCE.md) for library selection and explicit
 baseline refresh.
 
-Both full audits write their reports before failing on missing, incomplete, or
-failed coverage. Every maintained estimator must return a finite ATT; the bank
-panel's explicit SA failure remains a documented design exception. A missing CS
-result cannot bypass benchmark checks. The fallback audit exercises maintained
-R implementations, not every literal Markdown code block.
+**Data.** The three heavy audits need the six DID Examples source CSVs, which are
+not distributed with the repository. They read `--examples-dir PATH`, else
+`DID_EXAMPLES_DIR`, else the gitignored `validation-data/did-examples/` at the repo
+root, and stop before any work with the list of missing files and their required
+columns. `mcp/REAL_DATA_VALIDATION.md` lists the files and the panel preparation.
 
-The portable CI checks the build, unit tests, offline maintenance logic, and
-base-R help fixtures. Heavy audits need the external DID Examples datasets.
-`npm run smoke:all` includes direct-package BJS/covariance contract tests.
+**Same estimands everywhere.** The MCP matrix, `validate:real` and the skill
+fallback audit share one benchmark table and one settings block
+(`EXAMPLE_BENCHMARKS`, `AUDIT_SETTINGS` in `scripts/did-examples-lib.mjs`) and the
+scorers in `scripts/audit-results.mjs`: weights for every estimator except
+`staggered`, CS overall ATT `aggte(type = "simple")` with a universal base period,
+BJS and did2s static ATTs, TWFE severity bands that mirror `mcp/r/step2_twfe.R`
+(a test fails if they drift), and HonestDiD `post_average` with the breakdown
+rule documented in the Step 5 guide. Every maintained estimator must return a
+finite ATT; Sun-Abraham on the bank panel (one never-treated unit) is the only
+allowed failure. A missing CS result cannot bypass benchmark checks.
+
+**Failures still leave reports.** All three audits rewrite their Markdown and
+JSON reports after every dataset and once more at the end, including when the
+data or build is missing, the server dies at startup or part-way, or Rscript
+fails. The skill audit runs each dataset in its own Rscript process (20-minute
+limit) and fits Sun-Abraham once per dataset for Steps 3-5. The fallback audit
+exercises maintained R implementations, not every literal Markdown code block.
+
+**CI vs local.** CI runs on Node 22 and 24: the build, unit tests,
+`node --test scripts/*.test.mjs` (scoring, the shared MCP client, the audit
+engine against a fake server, data preparation on realistic synthetic CSVs, and
+tool arguments checked against `mcp/src/tools`), maintenance logic and the base-R
+help fixtures (also run by absolute path through a folder name with a space). A
+separate CI job installs the estimator packages from Posit Public Package Manager
+binaries and runs the R estimator and inference contract tests. The MCP smoke
+tests (`npm run smoke:all`, which also runs the contract tests) and the three
+heavy audits are local checks.
 
 ## After Each Validation Pass
 

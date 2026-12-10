@@ -6,13 +6,25 @@
 # Step 3 (estimates, compare) → Step 4 (power) → Step 5 (sensitivity). Each
 # block is optional; missing steps are skipped with a note.
 #
-# Output path is tempdir()/did-mcp-reports/<handle_id>.md. The tool registers
+# Output path is did_output_dir("did-mcp-reports")/<handle_id>.md (the
+# per-session DID_MCP_OUTPUT_DIR, which outlives workers). The tool registers
 # a `report` handle whose schema carries the on-disk path.
 # ============================================================================
 
 # ---- Helpers ----------------------------------------------------------------
 
 md_escape <- function(s) gsub("\\|", "\\\\|", as.character(s))
+
+# Significant-digit formatting: "%.4f" prints 4.6e-5 as 0.0000, so numbers in
+# the report use `format(x, digits = REPORT_DIGITS)` instead.
+REPORT_DIGITS <- 4L
+
+fmt_num <- function(x, digits = REPORT_DIGITS) {
+  x <- suppressWarnings(as.numeric(x))
+  vapply(x, function(v) {
+    if (length(v) == 0 || is.na(v)) "NA" else format(v, digits = digits)
+  }, character(1))
+}
 
 format_sev_line <- function(label, value_line) {
   paste0("- **", label, "**: ", value_line)
@@ -25,6 +37,9 @@ format_sev_line <- function(label, value_line) {
 # a meaningful divergence the user needs to see.
 
 extract_overall_att <- function(obj) {
+  # Prefer the overall ATT the estimate tool returned (see run_estimator).
+  stored_att <- attr(obj, "did_envelope")$overall$att
+  if (is.numeric(stored_att) && length(stored_att) == 1L) return(as.numeric(stored_att))
   tryCatch({
     if (inherits(obj, "MP") && requireNamespace("did", quietly = TRUE)) {
       ag <- did::aggte(obj, type = "simple")
@@ -47,11 +62,15 @@ extract_overall_att <- function(obj) {
 }
 
 estimator_name_of <- function(obj) {
+  # The estimate tool records the estimator; the class alone cannot tell sa
+  # from did2s (both fixest).
+  stored <- attr(obj, "did_envelope")$metadata$estimator
+  if (is.character(stored) && length(stored) == 1L && nzchar(stored)) return(stored)
   if (inherits(obj, "MP")) return("cs")
   if (inherits(obj, "fixest")) return("sa")
   if (inherits(obj, "staggered_combined")) return("staggered")
   if (inherits(obj, "drdid")) return("drdid")
-  if (inherits(obj, "did_imputation_result")) return("bjs/did2s")
+  if (inherits(obj, "did_imputation_result")) return("bjs")
   paste(class(obj), collapse = "/")
 }
 
@@ -78,17 +97,17 @@ render_estimator_agreement <- function(estimate_items) {
   for (r in rows) {
     tbl <- paste0(tbl, sprintf("| %s | %s | %s |\n",
                                r$id, r$est,
-                               if (is.finite(r$att)) sprintf("%.4f", r$att) else "NA"))
+                               fmt_num(r$att)))
   }
 
   note <- sprintf(
-    "\n- median ATT: %.4f\n- std: %.4f\n- range: [%.4f, %.4f]\n- signs: %d positive, %d negative\n",
-    med, std, rng[1], rng[2], n_pos, n_neg)
+    "\n- median ATT: %s\n- std: %s\n- range: [%s, %s]\n- signs: %d positive, %d negative\n",
+    fmt_num(med), fmt_num(std), fmt_num(rng[1]), fmt_num(rng[2]), n_pos, n_neg)
   if (dispersion_flag || sign_flip) {
     note <- paste0(note, "\n> **DISAGREEMENT** — ")
     reasons <- character()
     if (sign_flip) reasons <- c(reasons, "sign flip across estimators")
-    if (dispersion_flag) reasons <- c(reasons, sprintf("std %.3f exceeds 50%% of |median| (%.3f)", std, abs(med)))
+    if (dispersion_flag) reasons <- c(reasons, sprintf("std %s exceeds 50%% of |median| (%s)", fmt_num(std), fmt_num(abs(med))))
     note <- paste0(note, paste(reasons, collapse = "; "),
                    ". Inspect per-estimator event-study plots before treating any single ATT as definitive.\n")
   } else {
@@ -127,19 +146,22 @@ render_twfe_diagnostic <- function(obj, id) {
   lines <- paste0(lines, sprintf("- **overall severity**: %s\n", obj$overall_severity))
   if (!is.null(obj$bacon)) {
     lines <- paste0(lines, sprintf(
-      "- bacon: forbidden weight = %.1f%% (%s), overall β = %.4f across %d 2×2 pairs\n",
-      obj$bacon$forbidden_weight_pct, obj$bacon$severity,
-      obj$bacon$overall_estimate, obj$bacon$n_pairs))
+      "- bacon: forbidden weight (later vs earlier/always treated) = %s%% (%s), overall β = %s across %d 2×2 pairs\n",
+      fmt_num(obj$bacon$forbidden_weight_pct, 3), obj$bacon$severity,
+      fmt_num(obj$bacon$overall_estimate), obj$bacon$n_pairs))
   } else {
     lines <- paste0(lines, "- bacon: skipped\n")
   }
   if (!is.null(obj$weights)) {
     lines <- paste0(lines, sprintf(
-      "- weights: negative share = %.1f%% (%s), %d positive / %d negative cells, TWFE β = %.4f\n",
-      obj$weights$negative_weight_pct, obj$weights$severity,
+      "- weights (%s): sum of negative weights = %s, negative-weight cells = %s%% (%d positive / %d negative), sensitivity σ_fe/|β| = %s, TWFE β = %s\n",
+      obj$weights$severity,
+      fmt_num(obj$weights$negative_weight_sum %||% abs(obj$weights$sum_negative %||% NA_real_)),
+      fmt_num(obj$weights$negative_cell_share_pct %||% NA_real_, 3),
       obj$weights$n_positive %||% NA_integer_,
       obj$weights$n_negative %||% NA_integer_,
-      obj$weights$beta %||% NA_real_))
+      fmt_num(obj$weights$sensitivity_ratio %||% NA_real_, 3),
+      fmt_num(obj$weights$beta %||% NA_real_)))
   } else {
     lines <- paste0(lines, "- weights: skipped\n")
   }
@@ -148,6 +170,9 @@ render_twfe_diagnostic <- function(obj, id) {
 }
 
 render_estimate <- function(obj, id, handle_obj) {
+  # Quote the numbers the estimate tool returned when they were stored with it.
+  env <- attr(obj, "did_envelope")
+  if (is.list(env) && !is.null(env$overall)) return(render_estimate_envelope(env, id))
   cls <- paste(class(obj), collapse = "/")
   # Best-effort: pull overall ATT and SE without running a full aggte().
   # Each estimator class exposes the summary differently; failures degrade
@@ -155,28 +180,38 @@ render_estimate <- function(obj, id, handle_obj) {
   summary_line <- tryCatch({
     if (inherits(obj, "MP") && requireNamespace("did", quietly = TRUE)) {
       ag <- did::aggte(obj, type = "simple")
-      sprintf("- overall ATT: %.4f (SE %.4f)\n",
-              as.numeric(ag$overall.att), as.numeric(ag$overall.se))
+      sprintf("- overall ATT: %s (SE %s)\n",
+              fmt_num(ag$overall.att), fmt_num(ag$overall.se))
     } else if (inherits(obj, "fixest")) {
       ct <- tryCatch(summary(obj, agg = "att")$coeftable, error = function(e) NULL)
       if (!is.null(ct) && "ATT" %in% rownames(ct)) {
-        sprintf("- overall ATT: %.4f (SE %.4f)\n",
-                as.numeric(ct["ATT", 1]), as.numeric(ct["ATT", 2]))
+        sprintf("- overall ATT: %s (SE %s)\n",
+                fmt_num(ct["ATT", 1]), fmt_num(ct["ATT", 2]))
       } else {
         ""
       }
     } else if (inherits(obj, "staggered_combined") && !is.null(obj$simple)) {
-      sprintf("- overall ATT: %.4f (SE %.4f)\n",
-              as.numeric(obj$simple$estimate), as.numeric(obj$simple$se))
+      sprintf("- overall ATT: %s (SE %s)\n",
+              fmt_num(obj$simple$estimate), fmt_num(obj$simple$se))
     } else if (inherits(obj, "drdid")) {
-      sprintf("- overall ATT: %.4f (SE %.4f)\n",
-              as.numeric(obj$ATT), as.numeric(obj$se))
+      sprintf("- overall ATT: %s (SE %s)\n",
+              fmt_num(obj$ATT), fmt_num(obj$se))
     } else {
       ""
     }
   }, error = function(e) "")
 
   sprintf("### %s (estimate, class=%s)\n%s", id, cls, summary_line)
+}
+
+render_event_study_handle <- function(obj, id) {
+  covariance <- if (isTRUE(obj$sigma_is_diagonal_fallback)) {
+    sprintf("diagonal fallback (reason: %s)", obj$fallback_reason %||% "not recorded")
+  } else {
+    sprintf("full (source: %s)", obj$vcov_source %||% "not recorded")
+  }
+  sprintf("### %s (event study)\n- event times: %s\n- covariance: %s\n",
+          id, paste(obj$tVec, collapse = ", "), covariance)
 }
 
 render_estimate_envelope <- function(env, id) {
@@ -193,7 +228,8 @@ render_estimate_envelope <- function(env, id) {
 
   lines <- sprintf("### %s (estimate: %s)\n", id, est_name)
   lines <- paste0(lines, sprintf(
-    "- overall ATT: %.4f (SE %.4f, 95%% CI [%.4f, %.4f])\n", att, se, lb, ub))
+    "- overall ATT: %s (SE %s, 95%% CI [%s, %s])\n",
+    fmt_num(att), fmt_num(se), fmt_num(lb), fmt_num(ub)))
   lines <- paste0(lines, sprintf(
     "- n_obs = %s, n_units = %s, n_cohorts = %s\n",
     format(n_obs), format(n_units), format(n_coh)))
@@ -207,39 +243,69 @@ render_estimate_envelope <- function(env, id) {
       length(et), min(et), max(et)))
     lines <- paste0(lines, "  - | event_time | estimate |\n    |---:|---:|\n")
     for (i in seq_along(et)) {
-      lines <- paste0(lines, sprintf("    | %d | %.4f |\n", et[i], be[i]))
+      lines <- paste0(lines, sprintf("    | %d | %s |\n", et[i], fmt_num(be[i])))
     }
   }
   lines
 }
 
+# "t + 1" for reference period -1, "t" for 0, "t - 2" for 2.
+trend_term <- function(ref) {
+  ref <- suppressWarnings(as.numeric(ref))
+  if (length(ref) != 1L || is.na(ref) || ref == 0) return("t")
+  if (ref < 0) sprintf("(t + %s)", format(-ref)) else sprintf("(t - %s)", format(ref))
+}
+
 render_power_result <- function(obj, id) {
   lines <- sprintf("### %s (power analysis)\n", id)
-  lines <- paste0(lines, sprintf("- reference period: %s, α = %s\n",
-                                 format(obj$reference_period), format(obj$alpha)))
+  lines <- paste0(lines, sprintf(
+    "- reference period: %s; hypothesized trend = slope × %s\n",
+    format(obj$reference_period), trend_term(obj$reference_period)))
   for (s in obj$detectable_slopes) {
     lines <- paste0(lines, sprintf(
-      "- detectable slope at power = %.2f: %s\n",
-      s$target_power,
-      if (is.finite(s$slope)) sprintf("%.4f", s$slope) else "NA"))
+      "- detectable slope at power = %.2f: %s\n", s$target_power, fmt_num(s$slope)))
   }
   lines
+}
+
+# One-line statement of the breakdown value, honouring the three cases:
+# original CI covers 0 (0), all tested M exclude 0 ("at least"), or exact.
+describe_breakdown <- function(obj) {
+  m_col <- obj$m_col %||% "Mbar"
+  if (identical(obj$significant_original, FALSE)) {
+    return("0 (the original CI already covers zero)")
+  }
+  bd <- obj$breakdown_M
+  if (is.null(bd) || !is.finite(bd)) return("not available")
+  if (isTRUE(obj$breakdown_censored)) {
+    return(sprintf("at least %s (every tested %s still excludes zero; the true breakdown is above the grid)",
+                   fmt_num(bd, 3), m_col))
+  }
+  fmt_num(bd, 3)
 }
 
 render_honest_result <- function(obj, id) {
   m_col <- obj$m_col %||% "Mbar"
   lines <- sprintf("### %s (sensitivity: %s)\n", id, obj$method)
-  bd <- obj$breakdown_M
-  bd_str <- if (is.finite(bd)) sprintf("%.3f", bd) else "robust to all tested M"
-  lines <- paste0(lines, sprintf("- breakdown M: %s\n- n_pre = %d, n_post = %d\n",
-                                 bd_str, obj$n_pre, obj$n_post))
+  lines <- paste0(lines, sprintf(
+    "- HonestDiD target: %s\n",
+    obj$target_label %||% "first post-period effect (HonestDiD default; target not recorded)"))
+  lines <- paste0(lines, sprintf(
+    "- breakdown %s: %s. Definition: the largest tested %s whose robust CI still excludes zero.\n",
+    m_col, describe_breakdown(obj), m_col))
+  lines <- paste0(lines, sprintf("- n_pre = %d, n_post = %d\n", obj$n_pre, obj$n_post))
+  orig <- obj$original
+  if (!is.null(orig) && !is.null(orig$lb)) {
+    lines <- paste0(lines, sprintf("- original (non-robust) CI: [%s, %s]\n",
+                                   fmt_num(orig$lb), fmt_num(orig$ub)))
+  }
   lines <- paste0(lines, sprintf("- robust CIs by %s:\n", m_col))
   lines <- paste0(lines, sprintf("  - | %s | lb | ub |\n    |---:|---:|---:|\n", m_col))
   robust <- as.data.frame(obj$robust)
   for (i in seq_len(nrow(robust))) {
     lines <- paste0(lines, sprintf(
-      "    | %s | %.4f | %.4f |\n",
-      format(robust[[m_col]][i]), as.numeric(robust$lb[i]), as.numeric(robust$ub[i])))
+      "    | %s | %s | %s |\n",
+      format(robust[[m_col]][i], digits = 3), fmt_num(robust$lb[i]), fmt_num(robust$ub[i])))
   }
   lines
 }
@@ -349,10 +415,7 @@ dispatch_report <- function(id, params) {
         "honest_result"    = render_honest_result(it$obj, it$id),
         "plot"             = sprintf("### %s (plot)\n- path: %s\n- kind: %s\n",
                                      it$id, it$obj$path, it$obj$kind %||% "?"),
-        "event_study"      = sprintf("### %s (event study)\n- tVec length: %d\n- diagonal-fallback: %s (reason: %s)\n",
-                                     it$id, length(it$obj$tVec),
-                                     isTRUE(it$obj$sigma_is_diagonal_fallback),
-                                     it$obj$fallback_reason %||% "NA"),
+        "event_study"      = render_event_study_handle(it$obj, it$id),
         "estimate"         = render_estimate(it$obj, it$id, it$obj),
         sprintf("### %s (class=%s)\n", it$id, paste(class(it$obj), collapse = "/"))
       )
@@ -360,10 +423,7 @@ dispatch_report <- function(id, params) {
     }
 
     # Write to disk
-    reports_dir <- file.path(tempdir(), "did-mcp-reports")
-    if (!dir.exists(reports_dir)) {
-      dir.create(reports_dir, recursive = TRUE, showWarnings = FALSE)
-    }
+    reports_dir <- did_output_dir("did-mcp-reports")
     path <- file.path(reports_dir, paste0(handle_id, ".md"))
     writeLines(body, con = path, useBytes = TRUE)
 

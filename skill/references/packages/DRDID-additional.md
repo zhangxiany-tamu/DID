@@ -1,6 +1,6 @@
 # DRDID: Additional Practical Notes (Repo-Derived)
 
-This addendum provides repository-level details that are not repeated in `DRDID.md`.
+This addendum provides repository-level details not covered in the quick start.
 
 ## Repository Coverage
 

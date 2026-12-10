@@ -1,0 +1,42 @@
+{
+  "name": "did-analysis",
+  "displayName": "DiD Analysis",
+  "version": "2.1.0",
+  "description": "Modern Difference-in-Differences in R: a skill for the 5-step workflow (design profile, TWFE diagnostics, heterogeneity-robust estimators, pre-trend power, HonestDiD sensitivity), the did-mcp server that runs it through R, and a reviewed multi-agent workflow.",
+  "author": {
+    "name": "Xianyang Zhang"
+  },
+  "homepage": "https://github.com/zhangxiany-tamu/DID",
+  "repository": "https://github.com/zhangxiany-tamu/DID",
+  "license": "MIT",
+  "keywords": [
+    "difference-in-differences",
+    "event-study",
+    "staggered-adoption",
+    "causal-inference",
+    "econometrics",
+    "callaway-santanna",
+    "honestdid",
+    "rstats",
+    "mcp-server"
+  ],
+  "skills": ["./skill"],
+  "workflows": ["./workflow/did-pipeline.js"],
+  "mcpServers": {
+    "did-mcp": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/bundle/did-mcp.mjs"],
+      "env": {
+        "R_PATH": "${user_config.r_path}"
+      }
+    }
+  },
+  "userConfig": {
+    "r_path": {
+      "type": "string",
+      "title": "Rscript path",
+      "description": "Rscript that the did-mcp server runs. Keep Rscript to use the one on your PATH, or give its absolute path (run: which Rscript).",
+      "default": "Rscript"
+    }
+  }
+}

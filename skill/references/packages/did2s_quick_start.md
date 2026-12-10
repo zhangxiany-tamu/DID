@@ -10,10 +10,11 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 ## Quick Workflow
 
-1. Estimate treatment effects using `did2s(...)`.
-2. Build event-study summaries with `event_study(...)` when needed.
-3. Use `gen_data(...)` and bundled datasets for smoke tests.
-4. For sensitivity analysis, align event-study coefficients with the matching rows and columns of `vcov(es)`; retain off-diagonal covariances.
+1. Pass an explicit indicator for "treated in this period" as `treatment`. An ever-treated flag such as `mpdta$treat` is wrong.
+2. Estimate the static ATT with `second_stage = ~ i(treat, ref = FALSE)` and the event study with `~ i(rel_year, ref = c(-1, Inf))`. `event_study(...)` runs several estimators at once.
+3. Compare `nobs()` with the number of rows. With fixest's default `fixef.rm`, did2s can drop units: on `mpdta` it keeps 2,400 of 2,500 rows (ATT -0.0337 instead of -0.0477). Run it with `fixef.rm = "none"`, as `did2s_keep_all()` does in [Step 3](../did-step-3-estimation.md#keep-every-fixed-effect).
+4. Pre-period coefficients are not comparable placebo estimates: the first stage uses the treated units' pre-treatment observations, so their residuals are mechanically small. Use a CS or SA event study for pre-trend power and HonestDiD (Steps 4-5). If you use did2s coefficients with `vcov(es)`, match them by name and keep the off-diagonal covariances.
+5. Use `gen_data(...)` and the bundled datasets for smoke tests.
 
 ## Layer 5 Source (GitHub)
 
@@ -33,8 +34,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [did2s.md](did2s.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the reference manual for the version you
+plan to install on [CRAN](https://cran.r-project.org/package=did2s).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -56,7 +57,7 @@ static <- did2s(
   cluster_var = "state"
 )
 
-fixest::etable(static)
+fixest::etable(static)   # treat::TRUE 2.230, 46,500 observations
 
 # Event study specification
 es <- did2s(
@@ -81,5 +82,5 @@ fixest::iplot(es,
 ## Reading Strategy
 
 - Use this file to choose the function quickly.
-- Use installed help for current arguments; `did2s.md` preserves the historical snapshot.
+- Use installed help for current arguments.
 - Use `did2s-additional.md` and source files for implementation-level debugging.

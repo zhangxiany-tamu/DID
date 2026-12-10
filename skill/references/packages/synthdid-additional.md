@@ -1,31 +1,33 @@
-# synthdid: Additional Practical Notes (Repo-Derived)
+# synthdid: Additional Practical Notes
 
-This addendum summarizes repository-level details not duplicated in `synthdid.md`.
+Curated notes for `synthdid`, checked against the installed help and local runs
+of `synthdid` 0.0.9 (GitHub commit `70c1ce3`, 2026-12-09).
 
-## Repository Coverage
+## Status
 
 - **Repo**: [synth-inference/synthdid](https://github.com/synth-inference/synthdid)
-- Package/version: `synthdid 0.0.9`
-- Implementation assets: `R` (12 files), `man` (31), `vignettes` (3), `tests` (5), `experiments` folder present
+- GitHub-only (not on CRAN) and dormant since early 2024. Record the commit SHA
+  with results; `Rscript scripts/package-doc.R synthdid` prints it.
+- Plotting emits ggplot2 deprecation warnings (`size` for lines); they are harmless.
 
-## Repo-Only Insights
+## Inference
 
-- The repo includes extensive experimental scripts and benchmark checks in addition to package code.
-- Inference methods are explicit in `vcov.R` (placebo, bootstrap, jackknife), useful for sensitivity to SE method choice.
-- Plotting support is rich (`synthdid_plot`, `synthdid_units_plot`, placebo plots) and can be standardized for reporting.
+- `vcov(method = "placebo")` reassigns treatment to control units, so it needs
+  more control units than treated units and assumes homogeneous errors.
+- `"bootstrap"` and `"jackknife"` resample units and need at least two treated
+  units: with one treated unit (California in `california_prop99`), both
+  return `NA`.
+- With several treated units, report results under at least two methods
+  (placebo and jackknife) and explain differences.
 
-## Useful Files (on GitHub)
+## Repository Notes
 
-- `R/synthdid.R` — Core estimator
-- `R/vcov.R` — Inference methods (placebo, bootstrap, jackknife)
-- `R/plot.R` — Visualization (synthdid_plot, units_plot)
-
-## Practical Upgrade Pattern
-
-- Report results under at least two inference methods (e.g., placebo and jackknife) in applied work.
-- Use the same plotting template across datasets to compare weight concentration and fit diagnostics.
+- The repository includes experiment scripts and benchmarks besides package code.
+- `R/vcov.R` implements all three variance estimators; `R/plot.R` implements
+  `synthdid_plot` and `synthdid_units_plot`.
 
 ## Consistency Checks
 
-- Ensure treated/control block setup (`N0`, `T0`) is validated before estimation.
-- Interpret uncertainty method as part of specification, not a post-hoc cosmetic choice.
+- Validate the treated/control block (`N0`, `T0`) before estimation; adoption
+  must be simultaneous.
+- Treat the variance method as part of the specification, not a cosmetic choice.

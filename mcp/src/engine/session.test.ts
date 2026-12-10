@@ -2,11 +2,13 @@
 // Unit tests for session handle bookkeeping.
 // ============================================================================
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   createSessionStore,
   getSerializableHandleIds,
+  getEphemeralHandleIds,
   markHandlesLost,
+  registerCreatedHandles,
   registerHandle,
   reserveHandleId,
   updateHandlesWorkerId,
@@ -51,5 +53,28 @@ describe("session handle store", () => {
     markHandlesLost(store, [ephemeralId]);
     expect(store.getState().handles.has(panelId)).toBe(true);
     expect(store.getState().handles.has(ephemeralId)).toBe(false);
+  });
+
+  it("registers handles whose snapshot failed as ephemeral", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = createSessionStore("s_test");
+    const created = registerCreatedHandles(
+      store,
+      {
+        id: 1,
+        objectsCreated: [
+          { id: "panel_1", type: "panel", rClass: "data.frame", summary: "ok", sizeBytes: 10 },
+          { id: "estimate_1", type: "estimate", rClass: "MP", summary: "no snapshot", sizeBytes: 10 },
+        ],
+        persistFailed: ["estimate_1"],
+      },
+      "w_1",
+      "did_estimate",
+    );
+    expect(created.map((h) => h.createdBy)).toEqual(["did_estimate", "did_estimate"]);
+    expect(getSerializableHandleIds(store)).toEqual(["panel_1"]);
+    expect(getEphemeralHandleIds(store)).toEqual(["estimate_1"]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("snapshot failed for estimate_1"));
+    log.mockRestore();
   });
 });

@@ -7,104 +7,50 @@
 // workflow end-to-end. Exits 0 on success, 1 on failure.
 
 // ## Setup
-import { spawn } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
+import { startMcpClient } from "./lib/mcp-client.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(__dirname, "..", "dist", "index.js");
+// DID_MCP_SERVER points the smoke test at another build (default: mcp/dist).
+const SERVER = process.env.DID_MCP_SERVER || resolve(__dirname, "..", "dist", "index.js");
 const FIXTURE = resolve(__dirname, "..", "test", "fixtures", "mpdta.csv");
+const OVERALL_TIMEOUT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 60_000;
 
-const proc = spawn("node", [SERVER], {
-  stdio: ["pipe", "pipe", "inherit"],
-  env: { ...process.env, R_PATH: process.env.R_PATH || "Rscript" },
-});
-
-let buffer = "";
-const pending = new Map();
-let nextId = 1;
+let client = null;
 let timedOut = false;
 
-const overall = setTimeout(() => {
+const overall = setTimeout(async () => {
   timedOut = true;
-  console.error("FAIL: overall smoke test timeout (120s)");
-  proc.kill("SIGTERM");
+  console.error(`FAIL: overall smoke test timeout (${OVERALL_TIMEOUT_MS / 1000}s)`);
+  await client?.close();
   process.exit(1);
-}, 120_000);
+}, OVERALL_TIMEOUT_MS);
 
-proc.stdout.setEncoding("utf-8");
-proc.stdout.on("data", (chunk) => {
-  buffer += chunk;
-  let idx;
-  while ((idx = buffer.indexOf("\n")) !== -1) {
-    const line = buffer.slice(0, idx).trim();
-    buffer = buffer.slice(idx + 1);
-    if (!line) continue;
-    try {
-      const msg = JSON.parse(line);
-      const handler = pending.get(msg.id);
-      if (handler) {
-        pending.delete(msg.id);
-        handler(msg);
-      }
-    } catch (e) {
-      console.error("FAIL: could not parse server line:", line);
-    }
-  }
-});
-
-function send(method, params) {
-  const id = nextId++;
-  const req = { jsonrpc: "2.0", id, method, params };
-  return new Promise((resolveP, rejectP) => {
-    const to = setTimeout(() => {
-      pending.delete(id);
-      rejectP(new Error(`timeout waiting for response to ${method}`));
-    }, 60_000);
-    pending.set(id, (msg) => {
-      clearTimeout(to);
-      if (msg.error) rejectP(new Error(msg.error.message || "rpc error"));
-      else resolveP(msg.result);
-    });
-    proc.stdin.write(JSON.stringify(req) + "\n");
-  });
+async function callTool(name, args) {
+  return client.callTool(name, args);
 }
 
 // ## Workflow checks
 (async () => {
   try {
-    // MCP handshake
-    const init = await send("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "smoke-test", version: "0.0.0" },
-    });
-    console.log("OK initialize:", init.serverInfo?.name || "server");
-
-    // Send initialized notification (no response expected)
-    proc.stdin.write(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-        params: {},
-      }) + "\n",
-    );
+    if (!existsSync(SERVER)) throw new Error(`missing built server: ${SERVER}. Run npm run build first.`);
+    // MCP handshake; the shared client rejects every pending call if the server exits.
+    client = await startMcpClient({ serverPath: SERVER, name: "smoke-test", echoStderr: true,
+      requestTimeoutMs: REQUEST_TIMEOUT_MS });
+    console.log("OK initialize");
 
     // List tools
-    const listed = await send("tools/list", {});
-    const names = listed.tools.map((t) => t.name);
+    const names = await client.listTools();
     console.log("OK tools/list:", names.join(", "));
     if (!names.includes("did_ping") || !names.includes("did_session")) {
       throw new Error("expected did_ping and did_session in tool list");
     }
 
     // Call did_ping
-    const pingRes = await send("tools/call", {
-      name: "did_ping",
-      arguments: { echo: "smoke-test-echo" },
-    });
-    const pingPayload = JSON.parse(pingRes.content[0].text);
+    const pingPayload = await callTool("did_ping", { echo: "smoke-test-echo" });
     console.log("OK did_ping:", JSON.stringify(pingPayload.bridge).slice(0, 120));
     if (!pingPayload.pong) throw new Error("did_ping did not return pong:true");
     if (pingPayload.bridge.echo !== "smoke-test-echo")
@@ -119,11 +65,7 @@ function send(method, params) {
       throw new Error("package provenance does not match worker jsonlite");
 
     // Call did_session status
-    const sessRes = await send("tools/call", {
-      name: "did_session",
-      arguments: { action: "status" },
-    });
-    const sessPayload = JSON.parse(sessRes.content[0].text);
+    const sessPayload = await callTool("did_session", { action: "status" });
     console.log("OK did_session status:", JSON.stringify(sessPayload.pool));
     if (!sessPayload.pool?.activeWorkerId)
       throw new Error("no active worker in session status");
@@ -133,15 +75,6 @@ function send(method, params) {
       throw new Error(
         `fixture not found: ${FIXTURE}. Run: Rscript mcp/scripts/export-fixtures.R`,
       );
-    }
-
-    async function callTool(name, args) {
-      const res = await send("tools/call", { name, arguments: args });
-      if (res.isError) {
-        const msg = res.content?.[0]?.text ?? "(no detail)";
-        throw new Error(`${name} errored: ${msg}`);
-      }
-      return JSON.parse(res.content[0].text);
     }
 
     // 1. Load the panel
@@ -285,6 +218,16 @@ function send(method, params) {
       throw new Error("expected n_pre > 0");
     if (typeof honestRes.n_post !== "number" || honestRes.n_post === 0)
       throw new Error("expected n_post > 0");
+    // Default target is the average of the post-period effects.
+    if (honestRes.target !== "post_average")
+      throw new Error(`expected default target post_average, got ${honestRes.target}`);
+    const lVecSum = (honestRes.l_vec ?? []).reduce((sum, x) => sum + x, 0);
+    if (honestRes.l_vec?.length !== honestRes.n_post || Math.abs(lVecSum - 1) > 1e-8)
+      throw new Error(`l_vec must have n_post entries summing to 1, got ${JSON.stringify(honestRes.l_vec)}`);
+    if (typeof honestRes.breakdown_censored !== "boolean" || typeof honestRes.significant_original !== "boolean")
+      throw new Error("expected boolean breakdown_censored and significant_original");
+    if (!honestRes.significant_original && honestRes.breakdown_M !== 0)
+      throw new Error(`breakdown_M must be 0 when the original CI covers zero, got ${honestRes.breakdown_M}`);
 
     // 10. Power analysis on the same event study
     const powerRes = await callTool("did_power_analysis", {
@@ -379,23 +322,20 @@ function send(method, params) {
         `did_session drop did not free R or TS: freedInR=${dropRes.freedInR} droppedInTs=${dropRes.droppedInTs}`,
       );
     console.log("OK did_session drop: panel_2 freed in R and TS");
-    const reuseRes = await send("tools/call", {
-      name: "did_check_panel",
-      arguments: { panel_id: "panel_2" },
-    });
+    const reuseRes = await client.callToolRaw("did_check_panel", { panel_id: "panel_2" });
     if (!reuseRes.isError)
       throw new Error("did_check_panel should fail after panel_2 was dropped");
     console.log("OK post-drop reuse correctly errored");
 
     console.log("ALL PASS");
     clearTimeout(overall);
-    proc.kill("SIGTERM");
+    await client.close();
     process.exit(0);
   } catch (e) {
     if (!timedOut) {
       console.error("FAIL:", e.message);
       clearTimeout(overall);
-      proc.kill("SIGTERM");
+      await client?.close();
       process.exit(1);
     }
   }

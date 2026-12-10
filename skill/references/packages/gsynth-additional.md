@@ -1,31 +1,40 @@
-# gsynth: Additional Practical Notes (Repo-Derived)
+# gsynth: Additional Practical Notes
 
-This addendum emphasizes repository details that are not repeated in `gsynth.md`.
+Curated notes for `gsynth`, checked against the installed help, source, and
+local runs of `gsynth` 1.3.1 with `fect` 2.1.0 (2026-12-09). CRAN has 1.4.0.
 
-## Repository Coverage
+## Status
 
 - **Repo**: [xuyiqing/gsynth](https://github.com/xuyiqing/gsynth)
-- Package/version: `gsynth 1.3.1`
-- Implementation assets: `R` (9 files), `man` (9), `vignettes` (1), `src` (7)
+- Since 1.3.0 (per its startup message), `gsynth()` calls
+  `fect::fect(method = "gsynth")`, then sets the class to `"gsynth"`.
+  `EM = TRUE` maps to `method = "ife"` and `estimator = "mc"` to `method = "mc"`.
+  CRAN 1.4.0 imports `fect` 2.0.0 or later.
+- It refuses reversible treatment ("Gsynth can't be used when treatments have
+  reversals."). Use `fect` for treatments that switch off.
 
-## Repo-Only Insights
+## Defaults (from the installed formals)
 
-- The estimator is backed by substantial compiled code (`src`) and many Rcpp-exported computational routines.
-- `core.R` is large and contains multiple fitting engines (interactive FE, EM, matrix-completion paths).
-- `NEWS.md` documents behavior changes relevant for inference defaults and parallel/cluster bootstrap support.
+| Argument | Default | Note |
+|---|---|---|
+| `force` | `"unit"` | Not `"two-way"`; set it explicitly. |
+| `r` | `0` | With `CV = TRUE`, cross-validation searches from `r` up to 5. |
+| `CV` | `TRUE` | `k = 5` folds apply to matrix completion. |
+| `estimator` | `"ife"` | `"mc"` selects matrix completion. |
+| `se` | `FALSE` | No uncertainty estimates unless requested. |
+| `inference` | `NULL` | Parametric for IFE without EM; bootstrap for EM or `"mc"`. |
+| `nboots` | `200` | |
+| `parallel` | `TRUE` | Set `FALSE` for small jobs or restricted sessions. |
+| `min.T0` | `5` | Minimum pre-treatment periods per treated unit. |
 
-## Useful Files (on GitHub)
+## Practical Patterns
 
-- `R/default.R` — Main entry point
-- `R/core.R` — Multiple fitting engines (IFE, EM, matrix completion)
-- `vignettes/tutorial.Rmd` — Full tutorial
-
-## Practical Upgrade Pattern
-
-- Treat `gsynth` runs as compute-intensive jobs; standardize seed/control settings and runtime logging.
-- For reproducibility, archive solver/bootstrapping options with each model object.
+- Set `seed` and record `force`, `r.cv`, `inference`, and `nboots` with each result.
+- Check fit and factor rank choices before policy conclusions.
 
 ## Consistency Checks
 
-- Confirm your environment can compile/use C++ dependencies consistently.
-- Check interpretation of implied weights and factor rank choices before policy conclusions.
+- Confirm that no unit switches treatment off before calling `gsynth()`.
+- Results match `fect(method = "gsynth")` with the same arguments (verified on
+  `simdata`: identical ATT); prefer `fect` for new work so that placebo and
+  carryover tests are available.

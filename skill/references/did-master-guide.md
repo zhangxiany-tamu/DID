@@ -1,282 +1,186 @@
-# Modern Difference-in-Differences: A Practitioner's Guide
+# Modern Difference-in-Differences: Conceptual Guide
 
 ## Contents
-- [1. From Canonical DiD to Modern Best Practice](#1-from-canonical-did-to-modern-best-practice)
-- [2. Diagnosing the Flaws of TWFE](#2-diagnosing-the-flaws-of-twfe)
-- [3. The Modern Toolkit: Heterogeneity-Robust Estimators](#3-the-modern-toolkit-heterogeneity-robust-estimators)
-- [4. Ensuring Credibility: Parallel Trends Assessment](#4-ensuring-credibility-parallel-trends-assessment)
-- [5. Step-by-Step Workflow Checklist](#5-step-by-step-workflow-checklist)
-- [6. Best Practices for Inference](#6-best-practices-for-inference)
-
-Built from modern DiD literature and extended with additional practical guidance developed in this skill. This guide covers the complete workflow for credible DiD analysis in R.
-
-## 1. From Canonical DiD to Modern Best Practice
-
-The canonical DiD model compares outcome changes between treated and control groups across two time periods. The key identifying assumption is **parallel trends**: absent treatment, both groups would have followed the same trajectory.
-
-The standard implementation uses Two-Way Fixed Effects (TWFE) regression:
-
-```
-Y_it = alpha_i + lambda_t + beta * D_it + epsilon_it
-```
-
-where `alpha_i` are unit fixed effects, `lambda_t` are time fixed effects, and `D_it` is a treatment indicator.
-
-**The problem**: When treatment is staggered (units adopt at different times) and treatment effects are heterogeneous across units or over time, TWFE can produce severely biased estimates. This happens because TWFE implicitly makes "forbidden comparisons" -- using already-treated units as controls for newly-treated units -- and can assign negative weights to some group-time treatment effects.
-
-## 2. Diagnosing the Flaws of TWFE
-
-### 2.1 Forbidden Comparisons and Negative Weighting
-
-Goodman-Bacon (2021) showed that the TWFE estimator is a weighted average of all possible 2x2 DiD comparisons. Three types of comparisons arise:
-
-1. **Earlier-treated vs. never-treated** (valid)
-2. **Later-treated vs. never-treated** (valid)
-3. **Earlier vs. later-treated** and vice versa (problematic -- "forbidden comparisons")
-
-The third type uses already-treated units as controls, which biases estimates when treatment effects change over time.
-
-de Chaisemartin and D'Haultfoeuille (2020) showed that TWFE assigns weights to group-time effects, and some weights can be **negative**. A positive treatment effect in one group-period can enter the overall estimate with a negative sign.
-
-### 2.2 Practical Diagnostics in R
-
-**Goodman-Bacon Decomposition:**
-```r
-library(bacondecomp)
-library(ggplot2)
-
-data(castle)
-bacon_out <- bacon(l_homicide ~ post, data = castle,
-                   id_var = "sid", time_var = "year")
-print(bacon_out)
-
-ggplot(bacon_out) +
-  aes(x = weight, y = estimate, shape = type) +
-  geom_point(size = 2) +
-  geom_hline(yintercept = 0, linetype = "dashed") +
-  labs(x = "Weight", y = "Estimate") +
-  theme_minimal()
-```
-
-**TwoWayFEWeights:**
-```r
-library(TwoWayFEWeights)
-
-twfe_weights <- twowayfeweights(castle, Y = "l_homicide", G = "sid",
-                                 T = "year", D = "post", type = "feTR")
-print(twfe_weights)
-```
-
-### Severity Assessment
-
-Both diagnostics use the same severity bands but measure different things:
-
-| Threshold | Bacon: Forbidden Weight % | TwoWayFEWeights: Negative Weight % |
-|-----------|---------------------------|-------------------------------------|
-| >50%      | SEVERE -- abandon TWFE     | SEVERE -- abandon TWFE               |
-| 25-50%    | MODERATE -- TWFE problematic | MODERATE -- TWFE problematic       |
-| 10-25%    | MILD -- use TWFE with caution | MILD -- use TWFE with caution     |
-| <10%      | MINIMAL -- TWFE acceptable  | MINIMAL -- TWFE acceptable          |
-
-## 3. The Modern Toolkit: Heterogeneity-Robust Estimators
-
-### Table 1: Summary of R Packages for Heterogeneity-Robust DiD
-
-| Package | Core Function(s) | Approach | Key Feature | Default Control | Primary Use Case |
-|---------|-------------------|----------|-------------|-----------------|------------------|
-| `did` | `att_gt()`, `aggte()` | Callaway-Sant'Anna | Flexible aggregation, transparent assumptions | Not-yet-treated | General staggered DiD; transparency paramount |
-| `didimputation`/`did2s` | `did_imputation()`, `did2s()` | BJS / Gardner | Two-stage imputation; efficient | Not-yet-treated | Efficiency; parallel trends plausible over all pre-periods |
-| `fixest` | `feols()` + `sunab()` | Sun-Abraham | Extremely fast; convenient syntax; `iplot()` | Never/last-treated | Large-scale event studies; regression-comfortable users |
-| `DIDmultiplegt` | `did_multiplegt()` | de Chaisemartin-D'Haultfoeuille | Non-binary, reversible, continuous treatments | Stayers | Complex treatment that doesn't fit binary absorbing framework |
-| `staggered` | `staggered()` | Roth-Sant'Anna | Efficient when timing is quasi-random; replication tool | Not-yet-treated | Random timing; robustness checks; comparing estimators |
-
-### 3.1 Callaway & Sant'Anna (`did`)
-
-```r
-library(did)
-data(castle)
-
-cs_att <- att_gt(yname = "l_homicide", tname = "year", idname = "sid",
-                 gname = "effyear", data = castle,
-                 control_group = "notyettreated", xformla = ~1)
-
-cs_es <- aggte(cs_att, type = "dynamic")
-summary(cs_es)
-ggdid(cs_es, title = "Event Study: Callaway & Sant'Anna")
-```
-
-Key choices:
-- `control_group`: `"notyettreated"` (preferred when few never-treated) or `"nevertreated"`
-- `est_method`: `"dr"` (doubly robust, recommended), `"ipw"`, or `"reg"`
-- `xformla`: Covariate formula for conditional parallel trends
-
-### 3.2 Imputation Estimators (BJS and Gardner)
-
-```r
-# BJS (didimputation)
-library(didimputation)
-bjs_es <- did_imputation(data = castle, yname = "l_homicide",
-                         gname = "effyear", tname = "year", idname = "sid",
-                         horizon = TRUE, pretrends = TRUE)
-
-# Gardner (did2s)
-library(did2s)
-castle$treat <- ifelse(castle$year >= castle$effyear, 1, 0)
-castle$treat[is.na(castle$effyear)] <- 0
-
-gardner_es <- did2s(data = castle, yname = "l_homicide",
-                    first_stage = ~ 0 | sid + year,
-                    second_stage = ~ i(treat, ref = 0),
-                    treatment = "treat", cluster_var = "sid")
-```
-
-Both use a two-stage approach: (1) estimate unit and time fixed effects from untreated observations, (2) impute counterfactual outcomes and compute treatment effects.
-
-### 3.3 Sun & Abraham (`fixest`)
-
-```r
-library(fixest)
-
-sa_es <- feols(l_homicide ~ sunab(effyear, year) | sid + year, data = castle)
-iplot(sa_es, main = "Event Study: Sun & Abraham",
-      xlab = "Time to treatment", ylab = "Estimate")
-```
-
-`sunab()` automatically creates the correct interaction-weighted estimator. Uses `iplot()` for built-in event study visualization.
-
-### 3.4 Handling Complex Treatments (DIDmultiplegt)
-
-For non-binary, non-absorbing (reversible), or continuous treatments, use the de Chaisemartin-D'Haultfoeuille family. See `did-advanced-methods.md`.
-
-### 3.5 Staggered (Roth & Sant'Anna)
-
-```r
-library(staggered)
-
-stag_es <- staggered(df = castle, y = "l_homicide", g = "effyear",
-                     i = "sid", t = "year", estimand = "eventstudy")
-print(stag_es)
-```
-
-Provides efficient estimators when treatment timing is quasi-random. Excellent for robustness checks and replicating CS/SA estimates.
-
-## 4. Ensuring Credibility: Parallel Trends Assessment
-
-### 4.1 The Problem with Traditional Pre-Trend Tests
-
-Simply testing whether pre-treatment coefficients are individually or jointly significant is insufficient. Roth (2022) showed that:
-- Low power means "no significant pre-trend" does not imply parallel trends hold
-- Conditioning on passing a pre-test can bias post-treatment estimates
-
-### 4.2 Power Analysis with `pretrends`
-
-Quantify what violations your design can detect:
-
-```r
-library(pretrends)
-
-# Get beta and sigma from a robust estimator (e.g., fixest)
-# NOTE: sunab() drops rows where gname is NA. Convert never-treated to Inf first.
-sa_es <- feols(l_homicide ~ sunab(effyear, year) | sid + year,
-               data = castle, se = "cluster")
-# WARNING: coef() and vcov() have mismatched dimensions for sunab models.
-# Use sunab_beta_vcv() which returns properly matched beta and sigma.
-bv    <- HonestDiD:::sunab_beta_vcv(sa_es)
-beta  <- bv$beta
-sigma <- bv$sigma
-tVec  <- as.numeric(gsub("year::", "", names(coef(sa_es))))
-
-# Slope of linear trend detectable with 50% power
-slope_50 <- slope_for_power(sigma = sigma, targetPower = 0.50,
-                            tVec = tVec, referencePeriod = -1)
-
-# Full power analysis
-delta_hyp <- slope_50 * tVec
-pt_results <- pretrends(betahat = beta, sigma = sigma,
-                        deltatrue = delta_hyp, tVec = tVec)
-print(pt_results$df_power)
-```
-
-### 4.3 Sensitivity Analysis with HonestDiD
-
-Construct confidence intervals robust to specified levels of parallel trends violations:
-
-```r
-library(HonestDiD)
-
-# sunab_beta_vcv() already excludes the base period (-1), so tVec has no -1.
-# Use tVec < 0 for pre-periods (not < -1).
-pre_periods  <- which(tVec < 0)
-post_periods <- which(tVec >= 0)
-
-honest_results <- createSensitivityResults_relativeMagnitudes(
-  betahat = beta, sigma = sigma,
-  numPrePeriods = length(pre_periods),
-  numPostPeriods = length(post_periods),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-```
-
-The parameter M bounds how much post-treatment violations can exceed pre-treatment violations. Report the **breakdown value** -- the smallest M where the confidence interval includes zero.
-
-### 4.4 Conditional Parallel Trends with DRDID
-
-When unconditional parallel trends is implausible, condition on covariates using the doubly-robust estimator:
-
-```r
-library(DRDID)
-
-dr_att <- drdid(yname = "re", tname = "year", idname = "id",
-                dname = "treated",
-                xformla = ~ age + educ + black + married + nodegree,
-                data = nsw_long, panel = TRUE)
-summary(dr_att)
-```
-
-## 5. Step-by-Step Workflow Checklist
-
-### Phase 1: Setup
-- [ ] Identify unit, time, treatment timing, and outcome variables
-- [ ] Determine treatment structure (binary absorbing vs. complex)
-- [ ] Check panel balance; create balanced panel if needed
-
-### Phase 2: Diagnostics (if staggered)
-- [ ] Run Bacon decomposition -- report forbidden comparison weight
-- [ ] Run TwoWayFEWeights -- report negative weight percentage
-- [ ] Assess severity using threshold table
-- [ ] Motivate the choice of robust estimator based on diagnostics
-
-### Phase 3: Estimation
-- [ ] Select primary robust estimator (CS recommended as default)
-- [ ] Estimate group-time ATTs and aggregate to event study
-- [ ] Produce event-study plot with confidence intervals
-- [ ] Run at least one additional estimator as robustness check
-- [ ] Compare estimates across methods
-
-### Phase 4: Pre-Trends Assessment
-- [ ] Inspect pre-treatment coefficients visually
-- [ ] Run `pretrends` power analysis -- report detectable slope at 50% and 80% power
-- [ ] Contextualize: is the detectable trend economically meaningful relative to the treatment effect?
-
-### Phase 5: Sensitivity and Inference
-- [ ] Run HonestDiD sensitivity analysis with relative magnitudes
-- [ ] Report breakdown M value and interpret strength of evidence
-- [ ] Consider conditional parallel trends (DRDID) if covariates help
-- [ ] Cluster standard errors at the level of treatment assignment
-- [ ] If few treated clusters: acknowledge limitation, use HonestDiD approach
-- [ ] Report: point estimate, clustered SEs, HonestDiD intervals, breakdown M
-
-## 6. Best Practices for Inference
-
-### Clustering Rule-of-Thumb
-
-Cluster standard errors at the level at which treatment is independently assigned. This follows from the design-based framework where randomness comes from treatment assignment, not sampling.
-
-### The Few Treated Clusters Problem
-
-With few treated clusters, standard cluster-robust variance estimators are unreliable. Solutions:
-
-1. **Wild cluster bootstrap** -- requires strong homogeneity assumptions
-2. **Permutation tests** -- requires exchangeability
-3. **HonestDiD approach** (pragmatic): Treat non-zero average cluster-level shocks as a parallel trends violation. Use pre-treatment deviations to calibrate the magnitude, then construct HonestDiD robust intervals.
-
-This reframes the inference problem as a sensitivity analysis problem, leveraging the tools from Section 4.3.
+- [How to Use This Guide](#how-to-use-this-guide)
+- [1. Why TWFE Fails Under Staggered Adoption](#1-why-twfe-fails-under-staggered-adoption)
+- [2. The Five-Step Workflow](#2-the-five-step-workflow)
+- [3. Choosing an Estimator](#3-choosing-an-estimator)
+- [4. Event Studies Used for Inference](#4-event-studies-used-for-inference)
+- [5. Clustering and Few Clusters](#5-clustering-and-few-clusters)
+- [6. Reporting Checklist](#6-reporting-checklist)
+
+## How to Use This Guide
+
+This guide explains the ideas behind the five-step workflow of Roth,
+Sant'Anna, Bilinski and Poe (2023). It has no R code. Each step guide holds
+the tested recipes, so follow the links for code:
+
+| Step | Guide |
+|---|---|
+| 1. Treatment structure | [did-step-1-treatment-structure.md](did-step-1-treatment-structure.md) |
+| 2. TWFE diagnostics | [did-step-2-diagnostics.md](did-step-2-diagnostics.md) |
+| 3. Robust estimation | [did-step-3-estimation.md](did-step-3-estimation.md) |
+| 4. Pre-trend power | [did-step-4-power-analysis.md](did-step-4-power-analysis.md) |
+| 5. Sensitivity analysis | [did-step-5-sensitivity-inference.md](did-step-5-sensitivity-inference.md) |
+| Errors and fixes | [did-troubleshooting.md](did-troubleshooting.md) |
+
+## 1. Why TWFE Fails Under Staggered Adoption
+
+The canonical design compares outcome changes of a treated and an untreated
+group across two periods. It identifies the average treatment effect on the
+treated (ATT) under **parallel trends**: without treatment, both groups would
+have followed the same path. Two-way fixed effects (TWFE) regression,
+`Y_it = alpha_i + lambda_t + beta * D_it + e_it`, reproduces that comparison
+when everyone is treated at the same date.
+
+With staggered adoption and effects that vary across cohorts or over time,
+`beta` is no longer an average of treatment effects:
+
+- **Goodman-Bacon (2021):** `beta` is a weighted average of all 2x2
+  comparisons. Treated vs. never-treated units and earlier- vs. later-treated
+  units (before the later group is treated) are clean comparisons. Two types
+  use already-treated units as controls and are **forbidden**: "Later vs
+  Earlier Treated" and "Later vs Always Treated". When effects grow over
+  time, these comparisons subtract part of the effect.
+- **de Chaisemartin and D'Haultfoeuille (2020):** `beta` is a weighted sum of
+  group-time effects whose weights sum to one, and some weights can be
+  negative. The `sigma_fe` measure is the smallest standard deviation of the
+  cell-level effects that is compatible with `beta` and an ATT of zero; a
+  small value means modest heterogeneity could flip the sign.
+
+Step 2 measures both problems. Its
+[severity table](did-step-2-diagnostics.md#severity-thresholds) is the only
+place where the thresholds are defined.
+
+## 2. The Five-Step Workflow
+
+1. **Treatment structure.** Classify the design: one adoption date or
+   staggered, absorbing or reversible, binary or continuous. Confirm that a
+   comparison group exists (never-treated or not-yet-treated units). Drop
+   always-treated units (first treated at or before the first period) before
+   every estimator; never recode them as never-treated. Code
+   never-treated units the way each estimator expects. See
+   [never-treated coding](did-step-1-treatment-structure.md#never-treated-coding-conversion).
+2. **Diagnose TWFE.** Report the Bacon forbidden-comparison weight and the
+   TwoWayFEWeights negative-weight measures. They motivate the switch to
+   robust estimators; robust estimators are recommended even when the
+   diagnostics are mild.
+3. **Estimate with robust estimators.** Run a primary estimator and at least
+   one alternative, compare them on matched estimands, and cluster at the
+   level of treatment assignment.
+4. **Assess pre-trends with power in mind.** A non-significant pre-test is
+   informative only if it would have detected violations that matter.
+   `pretrends` reports the linear trend the pre-test detects with 50% or 80%
+   power, and what that trend would do to the post-period estimate.
+5. **Sensitivity analysis.** HonestDiD gives confidence intervals that stay
+   valid when parallel trends fails by a bounded amount, and the breakdown
+   value says how large the violation must be before the effect is no longer
+   significant.
+
+Steps 2 to 5 apply to staggered binary absorbing designs. Reversible,
+non-binary or continuous treatments go to
+[did-advanced-methods.md](did-advanced-methods.md).
+
+## 3. Choosing an Estimator
+
+| Package | Estimator | Comparison units (default) | Never-treated code | Overall ATT |
+|---|---|---|---|---|
+| `did` | Callaway-Sant'Anna (CS) | Never-treated (`"notyettreated"` is an option) | `0` | `aggte(type = "simple")` |
+| `fixest` | Sun-Abraham (SA) via `sunab()` | Never-treated | `Inf` | `aggregate(model, agg = "ATT")` |
+| `didimputation` | Borusyak-Jaravel-Spiess (BJS) | All untreated observations | `0` | Static call (no `horizon`) |
+| `did2s` | Gardner two-stage | All untreated observations | treat = 0 | Static `i(treat)` second stage |
+| `staggered` | Roth-Sant'Anna | Not-yet-treated cohorts | `Inf` | `estimand = "simple"` |
+
+Points that change results:
+
+- **CS** is transparent and supports covariates (doubly robust). It drops
+  every unit with a missing period unless `allow_unbalanced_panel = TRUE`,
+  which switches to repeated cross-section estimators and can be much
+  noisier.
+- **SA** is fast; `coef()` reports event-time effects while `vcov()` is the
+  larger cohort-by-period matrix, so use `HonestDiD:::sunab_beta_vcv()` for
+  matched inputs.
+- **BJS and Gardner** impute untreated outcomes from all untreated
+  observations, which assumes parallel trends in every pre-period. Neither
+  needs a balanced panel. `did2s()` must run with
+  `fixest::setFixest_estimation(fixef.rm = "none")`, or fixest drops units
+  with a single untreated period (on `mpdta`, the whole 2004 cohort).
+- **staggered** is efficient only if treatment timing is as good as random,
+  a stronger assumption than parallel trends. It needs `Inf` for
+  never-treated units: with `0` it silently returns wrong estimates.
+- **Compare like with like.** On `mpdta`, CS with never-treated controls and
+  the SA aggregate both give -0.0400; BJS and Gardner static ATTs both give
+  -0.0477. An unweighted mean of event-time coefficients is a different
+  estimand and should not be compared with these.
+- **Covariates.** CS takes `xformla`. In SA, BJS and Gardner a time-invariant
+  covariate next to unit fixed effects is dropped or causes an error;
+  interact it with time (`i(year, x)`).
+
+Details and code: [Step 3](did-step-3-estimation.md).
+
+## 4. Event Studies Used for Inference
+
+Steps 4 and 5 need event-study coefficients, their full covariance matrix and
+the event times:
+
+- **Reference period.** Use `base_period = "universal"` in CS so every
+  coefficient is measured against one omitted period: `e = -1`, or
+  `-1 - anticipation`. The default `"varying"` base makes pre-period
+  estimates period-to-period changes, and the MCP refuses such event studies
+  in Steps 4 and 5.
+- **Covariance.** CS returns no covariance matrix; build it from the influence
+  function (`crossprod(IF) / n^2`; when clustering above the unit, average the
+  influence function within clusters and divide by G², as `did`'s clustered
+  bootstrap does). The diagonal `diag(se^2)` ignores correlations of about 0.5
+  to 0.7 on `mpdta` and made the post-average CI 32% too narrow. SA and did2s
+  have full matrices; BJS and staggered report standard errors only, so their
+  diagonal covariance must be flagged.
+- **Which event study.** Use CS or SA in Steps 4 and 5. The pre-period
+  coefficients of did2s (its first stage uses those observations) and
+  staggered (random timing) are not comparable placebo estimates.
+- **Power.** `pretrends::slope_for_power()` gives the slope of a linear trend,
+  `slope * (t - referencePeriod)`, that is detected with a given power. The
+  power is that of rejecting when any pre-period coefficient has |t| > 1.96,
+  not of a joint F-test.
+- **Target.** HonestDiD analyzes one linear combination of post-period
+  effects. Its default is the first post-period effect; this skill uses the
+  average of the effects at `e >= 0` (anticipation periods get weight 0) and
+  always states the target.
+- **Breakdown value.** The largest M-bar whose robust confidence interval
+  still excludes zero. It is 0 when the original interval already covers
+  zero, and "at least" the largest tested value when every tested value
+  excludes zero.
+
+Recipes: [Step 4](did-step-4-power-analysis.md) and
+[Step 5](did-step-5-sensitivity-inference.md).
+
+## 5. Clustering and Few Clusters
+
+Cluster at the level at which treatment is assigned: randomness comes from
+which units are treated, so units that share an assignment share a shock.
+Per-estimator syntax and the reliability bands for the number of treated
+clusters are in the
+[clustering table](did-step-3-estimation.md#clustering-standard-errors).
+
+With few treated clusters, cluster-robust standard errors are too small.
+Options are aggregating to the assignment level, randomization inference
+(requires exchangeable assignment) or a wild cluster bootstrap (requires
+homogeneity assumptions). A pragmatic alternative treats common shocks to
+the treated clusters as a violation of parallel trends and bounds it with
+HonestDiD, which turns the inference problem into a sensitivity analysis.
+
+## 6. Reporting Checklist
+
+- Treatment structure, cohort sizes, never-treated count, dropped units and
+  how never-treated units were coded.
+- Bacon forbidden weight and the TwoWayFEWeights measures with their
+  severity bands.
+- The primary estimator, its comparison group, base period and clustering
+  level; at least one alternative estimator on a matched estimand.
+- An event-study plot whose bands are labeled pointwise or simultaneous.
+- Detectable slopes at 50% and 80% power, with their implied post-period bias
+  relative to the estimate.
+- The HonestDiD target, restriction (relative magnitudes or smoothness),
+  robust intervals and breakdown value.
+- Windows or pre-periods chosen before seeing results; when a robustness
+  window is shown, report the full-window result too.

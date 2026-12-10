@@ -50,6 +50,11 @@ mcp/validation-output/
 # === Skill runtime artifacts ===
 skill/validation-output/
 
+# === Validation data (not distributed; see skill/VALIDATION_RUNBOOK.md) ===
+# Default DID Examples location for the heavy audits (--examples-dir or
+# DID_EXAMPLES_DIR override it).
+/validation-data/
+
 # === Workflow runtime artifacts ===
 # Per-run analysis output written by the did-analysis workflow.
 analyses/

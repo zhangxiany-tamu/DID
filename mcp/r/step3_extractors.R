@@ -62,39 +62,91 @@ drop_missing_se_rows <- function(tVec, betahat, se, context) {
 }
 
 # ## CS: aggte(mp, type="dynamic")
-# Exposes att.egt, se.egt, and egt. V.analytical is present in current `did`
-# versions; if absent, we fall back to diag(se^2) and flag accordingly.
+# aggte() exposes no covariance matrix, so build it from the influence
+# function: V = crossprod(IF) / n^2, where IF is the n_units x n_event_times
+# matrix `dynamic.inf.func.e`. When the clustering variable is coarser than the
+# unit, IF rows are summed within each cluster first. Under a universal base
+# period the reference period (e = -1 - anticipation) has an identically zero
+# influence function and is excluded from betahat/sigma/tVec, which is what
+# pretrends and HonestDiD expect. No bootstrap is run here (bstrap = FALSE), so
+# extraction is deterministic and does not consume RNG state.
+
+# Clustering follows did::mboot: IF rows are averaged within each cluster and
+# V = crossprod(cluster means) / G^2 (G = number of clusters).
+cs_if_covariance <- function(inf_func, cluster_vector = NULL) {
+  n_units <- nrow(inf_func)
+  use_cluster <- !is.null(cluster_vector) && length(cluster_vector) == n_units &&
+    length(unique(cluster_vector)) < n_units
+  if (!use_cluster) {
+    return(list(V = crossprod(inf_func) / n_units^2, source = "influence_function"))
+  }
+  sums <- rowsum(inf_func, group = cluster_vector, reorder = TRUE)
+  n_c <- as.numeric(table(factor(cluster_vector, levels = rownames(sums))))
+  means <- sums / n_c
+  list(V = crossprod(means) / nrow(means)^2, source = "influence_function_clustered")
+}
+
+# did honours a non-unit cluster variable only with the multiplier bootstrap.
+# Returns the cluster vector to use (NULL = unit level) and whether a cluster
+# variable was requested but ignored.
+cs_cluster_info <- function(mp) {
+  cv <- mp$DIDparams$cluster_vector
+  requested <- !is.null(cv) && length(cv) > 0 && length(unique(cv)) < length(cv)
+  applied <- requested && isTRUE(mp$DIDparams$bstrap)
+  list(cluster_vector = if (applied) cv else NULL,
+       requested = requested, applied = applied)
+}
 
 extract_event_study.MP <- function(obj, ...) {
   if (!requireNamespace("did", quietly = TRUE)) {
     stop("extract_event_study.MP needs `did`.", call. = FALSE)
   }
-  agg <- did::aggte(obj, type = "dynamic")
+  agg <- suppressWarnings(did::aggte(obj, type = "dynamic", bstrap = FALSE, cband = FALSE))
   tVec    <- as.integer(agg$egt)
   betahat <- as.numeric(agg$att.egt)
+  inf_func <- agg$inf.function$dynamic.inf.func.e
+  base_period <- as.character(obj$DIDparams$base_period %||% "universal")
+  anticipation <- as.integer(obj$DIDparams$anticipation %||% 0L)
+  ref_meta <- list(
+    reference_period = if (identical(base_period, "universal")) -1L - anticipation else -1L,
+    estimator = "cs", base_period = base_period)
 
-  V_full <- agg$V.analytical %||% agg$V_analytical %||% NULL
-  use_full <- !is.null(V_full) && is.matrix(V_full) && nrow(V_full) == length(tVec)
-
-  if (use_full) {
-    sigma <- as.matrix(V_full)
-    is_fallback <- FALSE
-    reason <- NA_character_
-  } else {
+  if (is.null(inf_func) || !is.matrix(inf_func) || ncol(inf_func) != length(tVec)) {
+    # Degraded path: no influence function available, only SEs.
     se <- as.numeric(agg$se.egt)
     cleaned <- drop_missing_se_rows(tVec, betahat, se, "extract_event_study.MP")
-    tVec    <- cleaned$tVec
-    betahat <- cleaned$betahat
-    sigma   <- diag(cleaned$se ^ 2, nrow = length(cleaned$se))
-    is_fallback <- TRUE
-    reason <- "se_only"
+    return(c(list(
+      betahat = cleaned$betahat, sigma = diag(cleaned$se ^ 2, nrow = length(cleaned$se)),
+      tVec = cleaned$tVec, sigma_is_diagonal_fallback = TRUE,
+      fallback_reason = "se_only", vcov_source = "diag_se",
+      reference_period_dropped = integer()
+    ), ref_meta))
   }
 
-  list(
-    betahat = betahat, sigma = sigma, tVec = tVec,
-    sigma_is_diagonal_fallback = is_fallback,
-    fallback_reason = reason
-  )
+  cl_info <- cs_cluster_info(obj)
+  cov_info <- cs_if_covariance(inf_func, cl_info$cluster_vector)
+  if (cl_info$requested && !cl_info$applied) {
+    cov_info$source <- "influence_function_unit_level"
+  }
+  V <- cov_info$V
+  se <- sqrt(diag(V))
+
+  reference_e <- if (identical(base_period, "universal")) ref_meta$reference_period else NA_integer_
+  is_reference <- !is.na(reference_e) & tVec == reference_e & se == 0
+  usable <- !is_reference
+  tVec <- tVec[usable]; betahat <- betahat[usable]
+  V <- V[usable, usable, drop = FALSE]; se <- se[usable]
+
+  cleaned <- drop_missing_se_rows(tVec, betahat, se, "extract_event_study.MP")
+  c(list(
+    betahat = cleaned$betahat,
+    sigma   = V[cleaned$keep, cleaned$keep, drop = FALSE],
+    tVec    = cleaned$tVec,
+    sigma_is_diagonal_fallback = FALSE,
+    fallback_reason = NA_character_,
+    vcov_source = cov_info$source,
+    reference_period_dropped = if (any(is_reference)) as.integer(reference_e) else integer()
+  ), ref_meta)
 }
 
 # ## fixest: sunab (SA) or did2s
@@ -128,10 +180,17 @@ extract_event_study.fixest <- function(obj, ...) {
     sigma   <- sigma[cleaned$keep, cleaned$keep, drop = FALSE]
   }
 
+  est_name <- if (is_did2s_fixest_model(obj)) "did2s" else "sa"
+  caveat <- pre_period_caveat(est_name)
+  if (length(caveat) > 0) warning(caveat, call. = FALSE)
   list(
     betahat = betahat, sigma = sigma, tVec = tVec,
+    reference_period = -1L, estimator = est_name, base_period = NA_character_,
     sigma_is_diagonal_fallback = isTRUE(vcov_info$is_fallback),
-    fallback_reason = vcov_info$reason
+    fallback_reason = vcov_info$reason,
+    vcov_source = if (isTRUE(vcov_info$is_fallback)) "diag_se"
+                  else if (is_did2s_fixest_model(obj)) "did2s_gmm" else "sunab_beta_vcv",
+    reference_period_dropped = integer()
   )
 }
 
@@ -152,7 +211,10 @@ extract_event_study.did_imputation_result <- function(obj, ...) {
     sigma   = diag(cleaned$se ^ 2, nrow = length(cleaned$se)),
     tVec    = cleaned$tVec,
     sigma_is_diagonal_fallback = TRUE,
-    fallback_reason = "se_only"
+    fallback_reason = "se_only",
+    vcov_source = "diag_se",
+    reference_period_dropped = integer(),
+    reference_period = -1L, estimator = "bjs", base_period = NA_character_
   )
 }
 
@@ -163,6 +225,7 @@ extract_event_study.staggered_combined <- function(obj, ...) {
     stop("extract_event_study: staggered estimate has no event-study slot",
          call. = FALSE)
   }
+  warning(pre_period_caveat("staggered"), call. = FALSE)
   tVec    <- as.integer(es$eventTime)
   betahat <- as.numeric(es$estimate)
   se      <- as.numeric(es$se)
@@ -174,6 +237,9 @@ extract_event_study.staggered_combined <- function(obj, ...) {
     sigma   = diag(cleaned$se ^ 2, nrow = length(cleaned$se)),
     tVec    = cleaned$tVec,
     sigma_is_diagonal_fallback = TRUE,
-    fallback_reason = "se_only"
+    fallback_reason = "se_only",
+    vcov_source = "diag_se",
+    reference_period_dropped = integer(),
+    reference_period = -1L, estimator = "staggered", base_period = NA_character_
   )
 }

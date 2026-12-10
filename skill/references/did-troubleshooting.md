@@ -12,11 +12,17 @@
 - [9. General Defensive Wrapper](#9-general-defensive-wrapper)
 - [10. Installation Failures](#10-installation-failures)
 
-Common runtime errors and their fixes, organized by package. Check here when an estimator throws an error or produces unexpected results.
+Common runtime errors and their fixes, organized by package. Messages are quoted from did 2.3.0, fixest 0.13.2, didimputation, did2s 1.2.0, staggered and HonestDiD 0.2.6. Check here when an estimator throws an error or produces unexpected results.
 
 ---
 
 ## 1. did (Callaway-Sant'Anna)
+
+### "Dropped N units that were already treated in the first period"
+
+**Cause**: Units first treated at or before the first sample period (always-treated units) have no untreated outcome, so `att_gt()` drops them.
+
+**Fix**: Drop them before every estimator, not only CS, so that all estimators use the same sample. Use `drop_always_treated()` from "Before Any Estimator: Drop Always-Treated Units" in `did-step-3-estimation.md`. The MCP does this for every estimator, reports the count as `metadata.n_always_treated_dropped`, and warns "Dropped N always-treated unit(s) ...". Do not recode them as never-treated (Step 1, Check 5).
 
 ### "singular matrix due to not enough control units"
 
@@ -25,11 +31,11 @@ Error: An unexpected error occurred, normally associated with a singular matrix
 due to not enough control units.
 ```
 
-**Cause**: A treatment cohort has too few comparison units in some time period (often when using `control_group = "nevertreated"` with few never-treated units).
+**Cause**: A treatment cohort has too few comparison units in some period (often with `control_group = "nevertreated"` and few never-treated units), or covariates are collinear within a cohort.
 
 **Fixes**:
 ```r
-# Fix 1: Switch to not-yet-treated as control group
+# Fix 1: Use not-yet-treated units as additional controls
 cs_out <- att_gt(..., control_group = "notyettreated")
 
 # Fix 2: Use a simpler estimation method (regression instead of doubly robust)
@@ -45,21 +51,17 @@ cs_out <- att_gt(..., xformla = NULL)
 Error: never treated group is too small, try setting control_group="notyettreated"
 ```
 
-**Cause**: Too few never-treated units to serve as a comparison group.
-
-**Fix**: Exactly what the message says:
-```r
-cs_out <- att_gt(..., control_group = "notyettreated")
-```
+**Fix**: As the message says, `control_group = "notyettreated"`.
 
 ### "data[, tname] must be numeric" / "data[, gname] must be numeric"
 
-**Cause**: Time or group variable is character or factor instead of numeric.
+**Cause**: The time, group or id variable is character or factor. `idname` must be numeric too.
 
 **Fix**:
 ```r
 df$year <- as.numeric(df$year)
 df$first_treat <- as.numeric(as.character(df$first_treat))  # as.character first if factor
+df$unit_id <- as.integer(factor(df$unit_id))                 # keep a mapping to the labels
 ```
 
 ### "No valid groups"
@@ -69,271 +71,206 @@ Error: No valid groups. The variable in 'gname' should be expressed as the time
 a unit is first treated (0 if never-treated).
 ```
 
-**Cause**: The `gname` variable doesn't contain valid treatment timing values, or never-treated units are coded as `NA`/`Inf` instead of `0`.
+**Cause**: No treatment date in `gname` falls inside the sample periods, for example dates on a different scale from `tname` (period indices against calendar years) or every cohort first treated after the last period.
 
-**Fix**:
+**Fix**: Put `gname` on the same scale as `tname`:
 ```r
-df$first_treat[is.na(df$first_treat)] <- 0
-df$first_treat[is.infinite(df$first_treat)] <- 0
+range(df$year)
+table(df$first_treat)   # first treatment period; 0 for never-treated
 ```
 
-### "All observations dropped" (balanced panel conversion)
+Never-treated units: `0` (`Inf` gives the same result). **`NA` is not an error but changes the estimand**: `att_gt()` drops those rows ("dropped 1545 rows from original data due to missing data" on `mpdta`), finds no never-treated group, and turns the last-treated cohort into the comparison group ("The last treated cohort is being coerced as 'never-treated' units"). The `mpdta` ATT moves from -0.0400 to -0.0440. Recode with `recode_never_treated()` from Step 1.
+
+### "All observations dropped while converting data to balanced panel"
 
 ```
-Error: All observations dropped to converted data to balanced panel.
-Consider setting `panel = FALSE' and/or revisit 'idname'.
+Error: All observations dropped while converting data to balanced panel.
+Consider setting `panel = FALSE` and/or revisiting 'idname'.
 ```
 
-**Cause**: The `idname` doesn't uniquely identify units, or extreme missingness makes balancing impossible.
+**Causes**: every unit misses at least one period; `idname` does not identify units; or `gname` is a 0/1 ever-treated flag instead of the first treatment period (this also produces the error).
 
 **Fixes**:
 ```r
-# Check: does idname uniquely identify units?
-any(duplicated(df[, c("unit_id", "year")]))  # should be FALSE
+any(duplicated(df[, c("unit_id", "year")]))   # must be FALSE
+table(df$first_treat)                          # treatment dates, not 0/1
 
-# Fix 1: Use repeated cross-section mode
-cs_out <- att_gt(..., panel = FALSE)
-
-# Fix 2: Manually balance the panel first
-library(tidyr)
-df_balanced <- df %>% complete(unit_id, year)
+# Keep incomplete units: att_gt() then uses the repeated cross-section
+# estimators, which can be much noisier (see Step 3)
+cs_out <- att_gt(..., allow_unbalanced_panel = TRUE)
 ```
+
+Filling gaps with `tidyr::complete()` does not help: the added rows have missing outcomes and are dropped again. `panel = FALSE` is meant for repeated cross-sections. Imputation estimators (BJS, Gardner) use every available observation of incomplete units.
 
 ### Missing values in att_gt results
 
-`att_gt()` returns `NA` for group-time cells where estimation failed (e.g., insufficient observations). These propagate to `aggte()`.
+`att_gt()` returns `NA` for group-time cells where estimation failed. These propagate to `aggte()`.
 
-**Fix**:
 ```r
 cs_agg <- aggte(cs_out, type = "dynamic", na.rm = TRUE)
 ```
 
-### Singular covariance matrix in downstream analysis
+Dropping cells changes the aggregation; report which cells were missing.
+
+### Singular covariance in downstream analysis
 
 ```
-Not returning pre-test Wald statistic due to singular covariance matrix
+Warning: Not returning pre-test Wald statistic due to singular covariance matrix
 ```
 
-**Cause**: Some cohort-time cells produce zero or NA standard errors (usually from singleton cohorts), making `diag(se^2)` singular. This affects pretrends power analysis and HonestDiD sensitivity.
+**Cause**: Some group-time cells have zero or `NA` variance, usually from singleton cohorts. The same rows make the event-study covariance singular for pretrends and HonestDiD; with a universal base, the reference period (`e = -1`, or `-1 - anticipation`) always has zero variance.
 
-**Diagnosis**:
+**Fix**: Build the covariance from the influence function and drop the zero-variance event times:
 ```r
-cs_es <- aggte(cs_out, type = "dynamic")
-# Check for zero/NA SEs
-cat("Zero SEs:", sum(cs_es$se == 0, na.rm = TRUE), "\n")
-cat("NA SEs:", sum(is.na(cs_es$se)), "\n")
+cs_es <- aggte(cs_out, type = "dynamic", bstrap = FALSE, cband = FALSE)
+V <- cs_event_vcov(cs_es)   # Step 4, "Power Analysis with Callaway-Sant'Anna (CS) Estimates"
+ok <- is.finite(diag(V)) & diag(V) > 0
+cat("Dropped event times:", cs_es$egt[!ok], "\n")
+betahat <- cs_es$att.egt[ok]
+tVec    <- cs_es$egt[ok]
+sigma   <- V[ok, ok, drop = FALSE]
 ```
 
-**Fix**: Filter to valid periods before constructing the covariance matrix:
-```r
-valid <- !is.na(cs_es$se) & cs_es$se > 0
-betahat <- cs_es$att.egt[valid]
-tVec <- as.numeric(cs_es$egt[valid])
-sigma <- diag(cs_es$se[valid]^2)
-```
-
-If many periods are dropped, consider merging small treatment cohorts before estimation.
+If many event times drop out, drop the tiny cohorts before estimation and report it. Do not merge them into neighbouring cohorts (that assigns the wrong adoption dates), and do not replace the covariance with `diag(se^2)`.
 
 ---
 
 ## 2. fixest (Sun-Abraham)
 
-### sunab() silently drops cohorts
+### Fewer coefficients than expected
 
-`sunab()` will silently drop cohorts that have no variation or insufficient observations. You may get fewer coefficients than expected.
+`sunab()` estimates one coefficient per cohort and relative period, then aggregates them. Coefficients that are collinear are removed (fixest notes the removal); `coef()` shows only the aggregated event-time effects.
 
 **Diagnosis**:
 ```r
-sa_out <- feols(y ~ sunab(cohort, period) | id + time, data = df, cluster = ~id)
-
-# Check which cohorts were used
-cat("Coefficients returned:", length(coef(sa_out)), "\n")
-cat("Expected cohorts:", length(unique(df$cohort[df$cohort > 0])), "\n")
-
-# Check for notes about dropped observations
-summary(sa_out)  # look for "NOTE:" lines in output
+sa_out$collin.var                                 # removed coefficients (NULL if none)
+coeftable(summary(sa_out, agg = FALSE))           # cohort-by-period coefficients
+table(df$cohort[!duplicated(df$unit_id)])         # units per cohort
 ```
 
-**Fix**: Ensure each cohort has enough treated and pre-treatment observations. Merge small cohorts if needed:
-```r
-# Merge cohorts with < 10 units into neighboring cohort
-cohort_sizes <- table(df$cohort[df$cohort > 0])
-small_cohorts <- as.numeric(names(cohort_sizes[cohort_sizes < 10]))
-for (sc in small_cohorts) {
-  nearest <- as.numeric(names(cohort_sizes))[which.min(abs(as.numeric(names(cohort_sizes)) - sc))]
-  if (nearest != sc) df$cohort[df$cohort == sc] <- nearest
-}
-```
+**Common causes**: no never-treated units while the last-treated cohort's treated periods are still in the data (use that cohort as the control and drop the periods from its adoption on: "No Never-Treated Units" in `did-step-3-estimation.md`), cohorts with very few units, and event times that one cohort reaches alone.
 
-### "sunab" not found
+**Fix**: Drop tiny cohorts and report it, bin distant event times with `bin.rel`, or use CS. See "Warning: Small or Singleton Cohorts" in `did-step-3-estimation.md`. Do not merge cohorts.
+
+### could not find function "sunab"
 
 ```
 Error in sunab(cohort, period) : could not find function "sunab"
 ```
 
-**Cause**: Old version of fixest that predates `sunab()`.
+**Cause**: In fixest 0.13.2, `sunab()` is not an exported function. It works only inside a fixest estimation formula (`feols()`, `feglm()`, ...); calling it in `lm()`, `model.matrix()` or on its own gives this error. Very old fixest versions do not have it at all.
 
-**Fix**:
+**Fix**: Use it in a fixest formula, and update fixest if needed:
 ```r
-install.packages("fixest")  # update to latest CRAN version
-# Verify:
-packageVersion("fixest")  # should be >= 0.10.0
+sa_out <- feols(y ~ sunab(cohort, period) | id + period, data = df, cluster = ~id)
 ```
 
-### feols() drops observations ("NOTE: x observations removed because of NA values")
+### "NOTE: x observations removed because of NA values"
 
-```
-NOTE: x observations removed because of NA values.
-```
+**Most common cause with `sunab()`**: never-treated units coded `NA` in the cohort variable. `sunab()` drops every such row: on `mpdta`, 1,545 rows and an ATT of -0.0287 instead of -0.0400.
 
-**Most common cause with sunab()**: Never-treated units coded as `NA` in the cohort variable. `sunab()` drops all rows where the cohort variable is `NA`, silently losing all never-treated observations.
-
-**Fix**: Convert never-treated units to `Inf` before calling `feols()`:
+**Fix**: Code never-treated units as `Inf`:
 ```r
-df$cohort[is.na(df$cohort)] <- Inf
-sa_out <- feols(y ~ sunab(cohort, period) | id + time, data = df, cluster = ~id)
+df$cohort[is.na(df$cohort)] <- Inf   # only units known to be never-treated
+sa_out <- feols(y ~ sunab(cohort, period) | id + period, data = df, cluster = ~id)
 ```
 
-**Other causes**: `NA` values in the outcome variable or other regressors. Check with:
+**Other causes**: `NA` values in the outcome or other regressors:
 ```r
-sum(is.na(df$outcome))  # NAs in outcome
-sum(is.na(df$cohort))   # NAs in cohort (should be 0 after Inf conversion)
+sum(is.na(df$outcome))
+sum(is.na(df$cohort))   # 0 after the Inf recode
 ```
 
 ### feols() convergence warnings
 
-Fixed-effects convergence issues with large datasets.
-
 **Diagnosis and fix**:
 ```r
-# Check convergence
-check_conv_feols(sa_out)
+summary(check_conv_feols(sa_out))   # first-order conditions; should be close to 0
 
-# If convergence is poor, increase iterations
-sa_out <- feols(..., demeaning_algo = demeaning_algo(iter = 10000))
+# Raise the iteration limit and tighten the tolerance (defaults 10000 and 1e-6)
+sa_out <- feols(..., fixef.iter = 100000, fixef.tol = 1e-8)
 ```
 
 ### VCOV not positive semi-definite
 
 ```
-The VCOV matrix is not positive semi-definite and was 'fixed' (see ?vcov)
+Warning: The VCOV matrix is not positive semi-definite and was 'fixed' (see ?vcov).
 ```
 
-**Cause**: Small or singleton treatment cohorts produce near-collinear regressors. fixest replaces negative eigenvalues with zero, but this "fix" means some SEs may be exactly 0.000 and the covariance matrix is unreliable for downstream analysis (HonestDiD, pretrends).
+**Cause**: Tiny cohorts or long leads and lags that one cohort reaches alone; multi-way clustering can also produce it (two-way clustering by county and year on `mpdta` does). fixest replaces the negative eigenvalues with zero, so downstream HonestDiD and pretrends results rest on a modified matrix.
 
-**Diagnosis**:
-```r
-# Check cohort sizes
-cohort_sizes <- table(df$cohort[!duplicated(df$unit_id) & df$cohort > 0])
-print(cohort_sizes)  # look for cohorts with < 5 units
-```
+**Fixes** (details and a `bin.rel` example in "Warning: Non-Positive-Semi-Definite VCOV" in `did-step-3-estimation.md`):
+1. Drop tiny cohorts and report it.
+2. Bin distant event times in the estimation with `sunab(..., bin.rel = ...)`. `iplot(xlim = )` only changes the figure.
+3. Use CS, which estimates each group-time effect separately.
 
-**Fixes**:
-```r
-# Fix 1: Merge small cohorts into neighboring ones
-small <- as.numeric(names(cohort_sizes[cohort_sizes < 5]))
-for (sc in small) {
-  nearest <- as.numeric(names(cohort_sizes))[which.min(abs(as.numeric(names(cohort_sizes)) - sc))]
-  if (nearest != sc) df$cohort[df$cohort == sc] <- nearest
-}
-
-# Fix 2: Restrict event window to reduce rank deficiency
-iplot(sa_out, xlim = c(-10, 15))
-
-# Fix 3: Use heteroskedasticity-robust instead of cluster-robust SEs
-vcov(sa_out, "hetero")
-
-# Fix 4: Switch to CS (did) — handles small cohorts more gracefully
-cs_out <- att_gt(yname = "y", tname = "t", idname = "id",
-                 gname = "g", data = df, control_group = "notyettreated")
-```
+**Keep cluster-robust standard errors.** Switching to heteroskedasticity-robust standard errors removes the warning by ignoring within-unit correlation. In a placebo simulation (300 units, 10 periods, AR(1) errors with ρ = 0.8, no true effect) they rejected in 9.8% of 500 replications at the 5% level, against 4.8% for clustered errors.
 
 ---
 
 ## 3. didimputation (BJS)
 
-### "data must be a data.table"
+### Data type and balance
 
-**Cause**: Passed a data.frame instead of data.table.
+`did_imputation()` accepts a data.frame or a data.table, returns a data.table, and does not need a balanced panel: it imputes untreated outcomes from every untreated observation. No conversion or balancing step is needed.
 
-**Fix**:
+### Never-treated coding
+
+Use zero for never-treated units; `NA` and `Inf` give the same result. A finite future value creates artificial event times and can mark never-treated units as treated if the sample extends past that value. Normalize only units known to be never-treated; do not guess from an arbitrary future cohort.
+
 ```r
-library(data.table)
-dt <- as.data.table(df)
-bjs_out <- did_imputation(data = dt, ...)
-```
-
-### Silent wrong results from unbalanced panel
-
-`didimputation` does NOT error on unbalanced panels — it produces incorrect estimates silently.
-
-**Diagnosis**:
-```r
-# Check balance BEFORE running BJS
-obs_per_unit <- table(dt[[idname]])
-n_periods <- length(unique(dt[[tname]]))
-if (any(obs_per_unit != n_periods)) {
-  warning(sprintf("%d of %d units are not fully observed. BJS requires balanced panels.",
-                  sum(obs_per_unit != n_periods), length(obs_per_unit)))
-}
-```
-
-**Fix**: Balance the panel first (see Step 3 `prepare_bjs_data()` helper).
-
-### Never-treated coding issues
-
-Use zero for BJS never-treated units; the package also documents NA. A finite future value creates artificial event times and can mark never-treated units as treated if the sample extends past that value. Normalize only units known to be never-treated; do not guess from an arbitrary future cohort.
-
-**Fix**:
-```r
-g <- dt$first_treat
-g[is.na(g) | g == 0 | is.infinite(g)] <- 0
-dt$first_treat <- g
+g <- df$first_treat
+g[is.na(g) | is.infinite(g)] <- 0   # only units known to be never-treated
+df$first_treat <- g
 ```
 
 ### "Pretrends not found in event_time"
 
-**Cause**: The `pretrends` argument specifies periods that don't exist in the data's relative-time variable.
+**Cause**: `pretrends` lists leads that do not exist in the data.
 
-**Fix**: Check available event times before specifying pretrends:
+**Fix**: Check the available event times, then request only those (or `pretrends = TRUE` for all):
 ```r
-# Check what relative times exist
-ever_treated <- !is.na(dt$first_treat) & is.finite(dt$first_treat) & dt$first_treat > 0
-dt$rel_time <- ifelse(ever_treated, dt$year - dt$first_treat, -Inf)
-table(dt$rel_time[ever_treated])
+g <- df$first_treat
+treated_rows <- !is.na(g) & is.finite(g) & g > 0
+table(df$year[treated_rows] - g[treated_rows])   # available event times
 
-# Use only periods that exist
-bjs_es <- did_imputation(..., horizon = TRUE, pretrends = -3:-1)  # adjust range to match data
+bjs_es <- did_imputation(..., horizon = TRUE, pretrends = -3:-1)
 ```
+
+The leads are estimated relative to the untreated periods that are not listed, so the estimates change with the set requested.
 
 ---
 
 ## 4. did2s (Gardner)
 
-### Missing treatment indicator
+### Missing or wrong treatment indicator
 
-`did2s()` requires an explicit binary 0/1 `treat` column — it does NOT derive it from a timing variable.
+`did2s()` needs a 0/1 column that is 1 in treated periods, named in `treatment`. It does not derive it from a timing variable, and the errors do not point to the cause:
 
 ```
-Error in did2s(...) : object 'treat' not found
+Error: The data set contains 0 observation: the estimation cannot be done.
 ```
+(`treatment` names a column that does not exist), or
+
+```
+Error: After removing NAs, not a single explanatory variable is different from 0.
+```
+(`treatment = "treat"` on `mpdta`, which is an ever-treated flag).
 
 **Fix**:
 ```r
-df$treat <- ifelse(!is.na(df$first_treat) & df$first_treat > 0 &
-                   df$year >= df$first_treat, 1, 0)
+df$D <- as.integer(!is.na(df$first_treat) & df$first_treat > 0 &
+                   df$year >= df$first_treat)
 ```
 
-### First stage uses wrong fixed effects
+### Units silently dropped
 
-Using cluster-level instead of unit-level FE in the first stage is a common mistake that produces wrong estimates without an error.
+The first stage uses fixest's default `fixef.rm`, which removes fixed effects estimated from a single observation. A unit with one untreated period then disappears: on `mpdta` the 2004 cohort is lost (2,400 of 2,500 rows, ATT -0.0337 instead of -0.0477). Run `did2s()` through `did2s_keep_all()` from "Keep Every Fixed Effect" in `did-step-3-estimation.md`.
 
-**Wrong**:
-```r
-did2s(..., first_stage = ~ 0 | state + year)  # state is cluster, not unit
-```
+### First stage uses the wrong fixed effects
 
-**Correct**:
+The first stage defines the untreated outcome model. If parallel trends is assumed for units, use unit fixed effects; cluster-level fixed effects (e.g. state for county data) give a different model without any error.
+
 ```r
 did2s(..., first_stage = ~ 0 | unit + year)   # unit is the panel identifier
 ```
@@ -342,72 +279,71 @@ did2s(..., first_stage = ~ 0 | unit + year)   # unit is the panel identifier
 
 ## 5. HonestDiD
 
-### "matrix sigma not numerically positive semi-definite"
+### "sigma is not numerically positive semi-definite"
 
 ```
-Warning: matrix sigma not numerically positive semi-definite
-(smallest eigenvalue was -1.23e-15)
+Warning: sigma is not numerically positive semi-definite
 ```
 
-**Cause**: Floating-point imprecision in the covariance matrix, especially when extracted from bootstrapped standard errors.
+**Cause**: Floating-point asymmetry or tiny negative eigenvalues, for example in a covariance assembled from several sources.
 
-**Fixes**:
+**Fix**: Symmetrize and clip negative eigenvalues:
 ```r
-# Fix 1: Force symmetry and positive semi-definiteness
 sigma_sym <- (sigma + t(sigma)) / 2
-eig <- eigen(sigma_sym)
+eig <- eigen(sigma_sym, symmetric = TRUE)
 eig$values[eig$values < 0] <- 0
 sigma_fixed <- eig$vectors %*% diag(eig$values) %*% t(eig$vectors)
-
-# Fix 2: If using CS (did package), use diagonal approx from SEs
-sigma_diag <- diag(es$se^2)
 ```
+
+If the negative eigenvalues are not negligible (well above 1e-10 in absolute value), fix the source instead: see the fixest PSD entry above. Do not switch to `diag(se^2)`.
 
 ### "Solver did not find an optimum"
 
-**Cause**: The optimization problem is infeasible for the given `Mbar` value — typically when `Mbar` is very small and the covariance matrix is poorly conditioned.
+**Cause**: One of the optimization problems inside the confidence-set computation failed, usually with a poorly conditioned `sigma` (check `kappa(sigma)`).
 
 **Fixes**:
 ```r
-# Fix 1: Use a coarser grid of Mbar values
-results <- createSensitivityResults_relativeMagnitudes(
-  ..., Mbarvec = seq(0.5, 2, by = 0.5))  # avoid very small values like 0.01
+# Fix 1: Use a pre-specified, shorter event window (Step 5, "Run time")
 
-# Fix 2: Reduce the number of post periods (analyze one at a time)
-results <- createSensitivityResults_relativeMagnitudes(
-  ..., numPostPeriods = 1, l_vec = basisVector(1, numPostPeriods))
+# Fix 2: One post-period effect at a time. Keep every coefficient and the
+# number of post periods; change only l_vec.
+results_e1 <- createSensitivityResults_relativeMagnitudes(
+  betahat = beta_sub, sigma = sigma_sub,
+  numPrePeriods = numPrePeriods, numPostPeriods = numPostPeriods,
+  l_vec = basisVector(2, numPostPeriods),   # the second post period (e = 1)
+  Mbarvec = c(0, 0.5, 1))
 ```
 
-### "betahat and sigma were non-conformable"
+Setting `numPostPeriods = 1` with the full coefficient vector errors ("betahat (7 by 1) and pre + post periods (3 + 1) were non-conformable").
+
+### "betahat (...) and sigma (...) were non-conformable"
 
 ```
 Error: betahat (5 by 1) and sigma (7 by 7) were non-conformable
 ```
 
-**Cause**: The coefficient vector and covariance matrix have different dimensions — usually because the base period (-1) wasn't excluded, or pre/post counts are wrong.
+**Cause**: `betahat` and `sigma` were subset differently, usually when the reference period was removed from one but not the other.
 
-**Fix**: Use the extraction helper from Step 5:
+**Fix**: Subset both with the same index (`validate_periods()` in Step 5):
 ```r
-# Exclude the base period (t = -1) from both betahat and sigma
-keep <- which(tVec != -1)  # remove base period
-beta_sub <- betahat[keep]
+ref  <- -1                  # omitted reference period (-1 - anticipation for CS)
+keep <- which(tVec != ref)  # drop the reference period from both
+beta_sub  <- betahat[keep]
 sigma_sub <- sigma[keep, keep]
-
-numPrePeriods <- sum(tVec[keep] < 0)
-numPostPeriods <- sum(tVec[keep] >= 0)
+numPrePeriods  <- sum(tVec[keep] < ref)
+numPostPeriods <- sum(tVec[keep] > ref)
 ```
 
-### "betahat and pre + post periods were non-conformable"
+### "betahat (...) and pre + post periods (...) were non-conformable"
 
-**Cause**: `numPrePeriods + numPostPeriods` doesn't equal `length(betahat)`.
+**Cause**: `numPrePeriods + numPostPeriods` differs from `length(betahat)`.
 
-**Fix**: Double-check your period counts:
 ```r
-cat(sprintf("betahat length: %d\n", length(beta_sub)))
-cat(sprintf("numPrePeriods: %d, numPostPeriods: %d, sum: %d\n",
-            numPrePeriods, numPostPeriods, numPrePeriods + numPostPeriods))
-# These must be equal
+cat(sprintf("betahat length: %d; numPrePeriods + numPostPeriods = %d\n",
+            length(beta_sub), numPrePeriods + numPostPeriods))
 ```
+
+The related "l_vec (length ...) and post periods (...) were non-conformable" means `l_vec` needs one weight per post period.
 
 ### "CI is open at one of the endpoints; CI length may not be accurate"
 
@@ -415,41 +351,19 @@ cat(sprintf("numPrePeriods: %d, numPostPeriods: %d, sum: %d\n",
 Warning: CI is open at one of the endpoints; CI length may not be accurate
 ```
 
-**Cause**: HonestDiD's optimization solver did not converge to a finite confidence interval endpoint. This typically occurs when:
-- The covariance matrix is diagonal (from CS `diag(se^2)` approximation) and poorly conditioned
-- `Mbar` values are very small, making the feasible set tight
-- Large pre-treatment violations make the optimization problem difficult
+**Cause**: For relative magnitudes, HonestDiD tests a grid of candidate values between `grid.lb` and `grid.ub` (default -20 to +20 standard errors of the target estimate) and reports the accepted ones. The warning means the accepted set reaches the edge of that grid: the reported bound is the grid edge, and the true interval is wider. It is common at large M̄.
 
-**Diagnosis**: Check which `Mbar` values produce the warning:
+**Example** (SA on `mpdta`, target = average of the post periods): at M̄ = 3 the default grid is ±0.40 and the lower bound stops at -0.401 with the warning. With a wider grid the interval is [-0.447, 0.294] and the warning disappears:
+
 ```r
-# Run with finer grid and inspect which entries have Inf endpoints
 results <- createSensitivityResults_relativeMagnitudes(
   betahat = beta_sub, sigma = sigma_sub,
-  numPrePeriods = numPre, numPostPeriods = numPost,
-  Mbarvec = seq(0.5, 2, by = 0.5))
-print(results)
-# Look for rows where lb = -Inf or ub = Inf
+  numPrePeriods = numPrePeriods, numPostPeriods = numPostPeriods,
+  l_vec = rep(1 / numPostPeriods, numPostPeriods), Mbarvec = 3,
+  grid.lb = -1, grid.ub = 1, gridPoints = 2000)   # wider grid, similar spacing
 ```
 
-**Fixes**:
-```r
-# Fix 1: Use a coarser Mbar grid (skip very small values)
-results <- createSensitivityResults_relativeMagnitudes(
-  ..., Mbarvec = seq(0.5, 2, by = 0.5))
-
-# Fix 2: Restrict to near pre-periods (reduces max violation baseline)
-# See "Pre-Period Selection for HonestDiD" in did-step-5-sensitivity-inference.md
-
-# Fix 3: Use SA or did2s with its full, matched event-study covariance
-# Full covariance preserves cross-period dependence; still check conditioning
-
-# Fix 4: Regularize sigma (add small diagonal perturbation)
-sigma_reg <- sigma_sub + diag(1e-6, nrow(sigma_sub))
-```
-
-**Interpretation**: When the warning appears, the reported CI length is a **lower bound** — the true robust CI may be wider. Focus on `Mbar` values that produce finite endpoints. If all entries have open endpoints, the data may not support meaningful sensitivity bounds; report this limitation explicitly.
-
-**Local validation note (2026-04-09)**: This warning was reproduced on the `fixest::base_stagg` workflow with `HonestDiD` 0.2.6. The function still returned finite results for the tested `Mbar` values, but no package-version-specific fix was confirmed in this pass.
+**Interpretation**: an open endpoint means the reported interval is too short. Widen the grid until the warning disappears. If no reasonable grid closes the interval, report that the robust interval is unbounded at that M̄.
 
 ---
 
@@ -457,13 +371,15 @@ sigma_reg <- sigma_sub + diag(1e-6, nrow(sigma_sub))
 
 ### Never-treated coding
 
-```r
-# Wrong: staggered will error or give wrong results with 0 or NA
-df$first_treat[is.na(df$first_treat)] <- 0  # WRONG for staggered
+`staggered()` reads `0` as a cohort first treated in period 0, so the estimate is wrong without any error (`mpdta`: -0.370 instead of -0.047). `NA` fails with an unrelated message ("Can't recycle `.l[[1]]` (size 3) to match `.l[[3]]` (size 4)").
 
-# Correct: staggered requires Inf for never-treated
-df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf
+```r
+df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf   # never-treated only
 ```
+
+### Unbalanced panels
+
+`staggered()` drops every unit with a missing period, with a warning. Compare the unit count with the data, or use an imputation estimator.
 
 ---
 
@@ -471,7 +387,7 @@ df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf
 
 ### Treatment variable is not binary
 
-`bacon()` requires a binary 0/1 treatment indicator, not a timing variable.
+`bacon()` needs a 0/1 indicator of treated periods, not a timing variable.
 
 **Wrong**:
 ```r
@@ -480,14 +396,27 @@ bacon(outcome ~ first_treat, ...)  # first_treat is timing (e.g., 2004, 2006)
 
 **Correct**:
 ```r
-df$post <- ifelse(!is.na(df$first_treat) & df$first_treat > 0 &
-                  df$year >= df$first_treat, 1, 0)
-bacon(outcome ~ post, data = df, id_var = "unit_id", time_var = "year")
+df$D <- as.integer(!is.na(df$first_treat) & df$first_treat > 0 &
+                   df$year >= df$first_treat)
+bacon(outcome ~ D, data = df, id_var = "unit_id", time_var = "year")
 ```
+
+### "'by' must specify a uniquely valid column" / "missing value where TRUE/FALSE needed"
+
+`bacon()` renames the id and time variables internally. A data column that is already named `id` (when it is not `id_var`) or `treat_time` makes it fail with these messages. Pass only the columns it needs:
+
+```r
+bacon(outcome ~ D, data = df[, c("unit_id", "year", "outcome", "D")],
+      id_var = "unit_id", time_var = "year")
+```
+
+### "Unbalanced Panel" / "NA observations"
+
+`bacon()` stops on unbalanced panels and on missing values. See "Fallback When Panel Cannot Be Balanced" in `did-step-2-diagnostics.md`.
 
 ### Treatment reversals
 
-`bacondecomp` is designed for absorbing treatment only. If units revert, use the monotonicity check from Step 1 (`profile_did_design()`) to detect reversals and route to DIDmultiplegt instead.
+`bacondecomp` is for absorbing treatments only. If units switch treatment off, the monotonicity check in Step 1 (`profile_did_design()`) routes the design to DIDmultiplegtDYN or fect (`did-advanced-methods.md`).
 
 ---
 
@@ -495,24 +424,21 @@ bacon(outcome ~ post, data = df, id_var = "unit_id", time_var = "year")
 
 ### fixest version required by did2s / didimputation
 
-Both `did2s` and `didimputation` depend on `fixest` internally. If `fixest` is too old, they may fail with obscure errors.
+Both depend on `fixest` (did2s 1.2.0 and the installed didimputation require fixest >= 0.13.2). If `fixest` is older, they can fail with obscure errors.
 
 **Fix**:
 ```r
-install.packages("fixest")  # always update fixest first
-packageVersion("fixest")    # verify >= 0.10.0
+packageDescription("did2s")$Depends   # check the required fixest version
+packageVersion("fixest")
+install.packages("fixest")            # update fixest first
 ```
 
-### HonestDiD dependency on OSQP/ROI
+### HonestDiD solver dependencies
 
-HonestDiD uses optimization solvers that may fail to install on some systems.
+HonestDiD imports `CVXR`, `lpSolveAPI` and `Rglpk` (not `ROI` or `ROI.plugin.osqp`). CRAN binaries include the solvers. Building `Rglpk` from source needs the GLPK library (`brew install glpk` on macOS, `libglpk-dev` on Debian/Ubuntu); `CVXR` compiles `osqp`, `ECOSolveR` and `scs`.
 
-**Fix**:
 ```r
-install.packages("osqp")     # quadratic programming solver
-install.packages("ROI")      # optimization infrastructure
-install.packages("ROI.plugin.osqp")
-# Then install HonestDiD (now on CRAN)
+install.packages(c("CVXR", "lpSolveAPI", "Rglpk"))
 install.packages("HonestDiD")
 ```
 
@@ -520,31 +446,39 @@ install.packages("HonestDiD")
 
 ## 9. General Defensive Wrapper
 
-Use this wrapper to run any estimator with error capture:
+Run an estimator once, capture its error and collect its warnings:
 
 ```r
 safe_did_estimate <- function(expr, method_name) {
-  result <- tryCatch(
-    expr,
-    error = function(e) {
-      message(sprintf("[%s] ERROR: %s", method_name, e$message))
+  warnings <- character(0)
+  result <- withCallingHandlers(
+    tryCatch(expr, error = function(e) {
+      message(sprintf("[%s] ERROR: %s", method_name, conditionMessage(e)))
       NULL
-    },
+    }),
     warning = function(w) {
-      message(sprintf("[%s] WARNING: %s", method_name, w$message))
-      suppressWarnings(expr)
-    }
-  )
-  result
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  if (length(warnings) > 0) {
+    message(sprintf("[%s] %d warning(s): %s", method_name, length(warnings),
+                    paste(unique(warnings), collapse = " | ")))
+  }
+  list(result = result, warnings = warnings)
 }
 
-# Usage:
-cs_out <- safe_did_estimate(
-  att_gt(yname = "y", tname = "t", idname = "id", gname = "g",
-         data = df, control_group = "notyettreated"),
-  "Callaway-Sant'Anna"
-)
+# Usage
+library(did)
+data(mpdta)
+cs <- safe_did_estimate(
+  att_gt(yname = "lemp", tname = "year", idname = "countyreal",
+         gname = "first.treat", data = mpdta),
+  "Callaway-Sant'Anna")
+cs$result     # the MP object, or NULL after an error
+cs$warnings   # read them: some warnings change the estimand
 ```
+
+`tryCatch(expr, warning = ...)` would stop the estimator at its first warning, and re-running `expr` in the handler fits the model twice; the calling handler above records each warning and lets the estimator finish.
 
 ---
 

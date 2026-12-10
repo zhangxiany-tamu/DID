@@ -30,6 +30,9 @@ Read this file first for the workflow and examples. Use installed help for versi
 - 14 DiD-relevant R source files available in the GitHub source repository for deep function inspection.
 - Installed `fixest` help is the reference for version-specific function arguments.
 - For DiD usage, center workflows on `feols(..., sunab(...))` and post-estimation plotting.
+- `sunab()` is not exported in fixest 0.13.2; it works only inside a fixest formula. `coef()` gives event-time effects while `vcov()` covers the cohort-by-period coefficients, so use `HonestDiD:::sunab_beta_vcv()` for matched inputs.
+- Never-treated units: `Inf` or any cohort value outside the sample periods (`base_stagg` uses 10000). Rows with an `NA` cohort are dropped.
+- `aggregate(sa, agg = "ATT")` re-reads the estimation data, so the cohort variable must still be in it.
 
 ## Layer 5 Source (GitHub)
 
@@ -49,8 +52,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [fixest.md](fixest.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the reference manual for the version you
+plan to install on [CRAN](https://cran.r-project.org/package=fixest).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -68,7 +71,10 @@ twfe <- feols(
   data = base_stagg, cluster = ~id
 )
 
-# Sun-Abraham interaction-weighted estimator (heterogeneity-robust)
+# Sun-Abraham interaction-weighted estimator (heterogeneity-robust).
+# On base_stagg fixest warns that the clustered VCOV was not positive
+# semi-definite and was fixed (see "Warning: Non-Positive-Semi-Definite
+# VCOV" in did-step-3-estimation.md).
 sa <- feols(
   y ~ sunab(year_treated, year) | id + year,
   data = base_stagg, cluster = ~id
@@ -92,4 +98,4 @@ aggregate(sa, agg = "ATT")
 
 - Use this quick-start file to choose the right function first.
 - Look up the needed topic using the installed-help commands above.
-- Use `-additional.md` for implementation caveats and repository-derived gotchas.
+- Use `fixest-additional.md` for implementation caveats and repository-derived gotchas.

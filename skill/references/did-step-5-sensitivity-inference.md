@@ -1,9 +1,19 @@
 # Step 5: Sensitivity Analysis and Inference (HonestDiD + DRDID)
 
 ## Contents
+- [Tool-Aware Path](#tool-aware-path)
 - [Coefficient Extraction Cookbook](#coefficient-extraction-cookbook)
+  - [From fixest / Sun-Abraham](#from-fixest--sun-abraham)
+  - [From did / Callaway-Sant'Anna](#from-did--callaway-santanna)
   - [From Gardner / did2s](#from-gardner--did2s)
+  - [From didimputation / BJS](#from-didimputation--bjs)
+  - [Period Structure Validation](#period-structure-validation)
 - [HonestDiD: Sensitivity Analysis](#honestdid-sensitivity-analysis)
+  - [Choosing the Target](#choosing-the-target)
+  - [Complete Example](#complete-example)
+  - [Finding the Breakdown Value](#finding-the-breakdown-value)
+  - [Breakdown Interpretation](#breakdown-interpretation)
+  - [Smoothness Restrictions](#smoothness-restrictions)
   - [When the Baseline Effect Is Non-Significant](#when-the-baseline-effect-is-non-significant)
   - [Pre-Period Selection for HonestDiD](#pre-period-selection-for-honestdid)
   - [Uninformative HonestDiD Results](#uninformative-honestdid-results)
@@ -17,29 +27,27 @@ Treat this file as the authoritative Step 5 workflow contract; `SKILL.md` should
 
 ## Tool-Aware Path
 
-When `did-mcp` is registered, Step 5 is three tool calls:
+When `did-mcp` is registered, Step 5 is a few tool calls:
 
 | Goal | Tool | Notes |
 |---|---|---|
-| Pull `{betahat, sigma, tVec}` from any estimate | `did_extract_event_study` | Dispatches on the estimator's R class (MP / fixest / did_imputation_result / staggered_combined). Returns `sigma_is_diagonal_fallback` + `fallback_reason` so you know whether sigma is the true VCOV (SA with HonestDiD present, or did2s matched by coefficient names) or `diag(se^2)` — downstream HonestDiD results are only trustworthy when the matrix is the real thing. |
-| Run HonestDiD sensitivity | `did_honest_sensitivity` on an `event_study` handle | Default `method="relative_magnitudes"` with `Mbarvec = seq(0.5, 2, by=0.5)`; switch to `method="smoothness"` + `Mvec` when appropriate. Returns robust CI rows + the original (non-robust) CI + the breakdown M (smallest M at which the robust CI includes zero, or `NA` if the effect is robust to every tested M). |
-| Plot the sensitivity | `did_plot` on a `honest_result` handle | Auto-picks the HonestDiD plot kind; shows robust CIs vs. M with the original CI as a grey backdrop. |
+| Pull `{betahat, sigma, tVec}` from any estimate | `did_extract_event_study` | Returns `sigma_is_diagonal_fallback`, `fallback_reason`, `vcov_source` and `reference_period` (the omitted event time: -1, or -1 - anticipation for CS). CS (influence function; `vcov_source = "influence_function_unit_level"` when a coarser cluster variable was ignored because `bstrap = FALSE`), SA (`sunab_beta_vcv`) and did2s carry a full covariance; BJS and staggered fall back to `diag(se^2)`. HonestDiD results on a diagonal fallback are approximations. The pre-period coefficients of did2s and staggered are not comparable placebo estimates: use a `cs` or `sa` event study for Step 5. |
+| Run HonestDiD sensitivity | `did_honest_sensitivity` on an `event_study` handle | Defaults: `method = "relative_magnitudes"`, `target = "post_average"` and `Mbarvec = c(0, 0.5, 1, 1.5, 2)`, with the breakdown refined by bisection. `"post_average"` averages the effects at `e >= 0` (anticipation periods between the reference period and 0 get weight 0); `"first_post"` is `e = 0`; a custom `l_vec` is also accepted. `reference_period` defaults to the event study's; pre-periods are `t < reference_period`, post-periods `t > reference_period`. CS event studies estimated with `base_period = "varying"` are refused: re-run with `"universal"`. Returns robust CIs, the original CI, `target_label`, `significant_original`, `breakdown_M` (largest M̄ whose robust CI excludes zero; 0 when the original CI covers zero) and `breakdown_censored` (every tested M̄ excludes zero, so report "at least"). `method = "smoothness"` uses `smoothness_method` (default `"FLCI"`) and `Mvec` (default `NULL`, HonestDiD's data-driven grid). The event study is trimmed to at most 5 pre and 5 post periods unless `max_pre_periods` / `max_post_periods` are set. |
+| Plot the sensitivity | `did_plot` on a `honest_result` handle | Robust CIs against M̄, with the original CI. |
 | Doubly-robust single-period DiD | `did_drdid` | Takes a panel (two distinct time values or `time_values: [pre, post]` on a longer panel), optional `xformla_vars` + `est_method` ∈ {dr, ipw, reg, trad, imp}. Returns a standard `estimate` handle with the overall ATT. |
 
-**Warnings to surface**: `did_honest_sensitivity` and `did_power_analysis` both emit diagonal-fallback warnings when the input event study's sigma is not a true VCOV. When the sensitivity breakdown M is very small or NA and the source was a diagonal-fallback event study, note that the result may be overly pessimistic or optimistic respectively — the recipes below describe the theoretically-correct construction of sigma for each estimator path.
+**Warnings to surface**: `did_honest_sensitivity` and `did_power_analysis` warn when sigma is a diagonal fallback. Report the target, the restriction (relative magnitudes or smoothness) and the breakdown value together.
 
-The rest of this guide — the Coefficient Extraction Cookbook, DRDID recipes, and the SA / CS full-sensitivity templates — is the **code-gen fallback** when the MCP is not registered, and also the authoritative reference for the construction details the tools implement internally.
+The rest of this guide is the **code-gen fallback** when the MCP is not registered, and the reference for what the tools do internally.
 
 ## Coefficient Extraction Cookbook
 
-Before running HonestDiD or pretrends, you need three objects from your estimator:
-- `betahat`: Named numeric vector of event study coefficients
-- `sigma`: Variance-covariance matrix of those coefficients
-- `tVec`: Numeric vector of relative time periods
+HonestDiD and pretrends need three objects from your estimator:
+- `betahat`: event-study coefficients, excluding the reference period
+- `sigma`: their covariance matrix (full, not `diag(se^2)`)
+- `tVec`: their relative times
 
 ### Time Period Parsing Utility
-
-This function extracts relative time periods from coefficient names across different estimator output formats:
 
 ```r
 extract_time_periods <- function(coef_names) {
@@ -61,54 +69,70 @@ extract_time_periods <- function(coef_names) {
 }
 ```
 
-**Where to get coefficient names for SA.** Both sources work, but they have
-different formats:
-
-- `names(coef(sa_model))` — `"year::-2"`, matches pattern 1. Lengths align with
-  `coef(sa_model)`, which aggregates over cohorts.
-- `rownames(HonestDiD:::sunab_beta_vcv(sa_model)$beta)` —
-  `"base::factor(sunab_cohorts)-2"`, matches pattern 2. Lengths align with
-  `bv$beta` / `bv$sigma` used downstream for HonestDiD / pretrends.
-
-Important: `bv$beta` is an `(N x 1)` matrix, not a named vector, so
-`names(bv$beta)` returns `NULL`. Use `rownames(bv$beta)` or `names(coef(sa_model))`.
+`HonestDiD:::sunab_beta_vcv(sa_model)$cohorts` already holds the relative times for SA, and `bv$beta` is an `(N x 1)` matrix whose names are in `rownames(bv$beta)`.
 
 ### From fixest / Sun-Abraham
 
 ```r
-# NOTE: sunab() drops rows where gname is NA. Convert never-treated to Inf first.
-# df$cohort[is.na(df$cohort)] <- Inf
-sa_model <- feols(outcome ~ sunab(cohort, period) | id + period,
-                  data = df, cluster = ~id)
+library(fixest)
+library(did)   # mpdta
 
-# WARNING: coef() and vcov() have mismatched dimensions for sunab models.
-# Use sunab_beta_vcv() which returns properly matched beta and sigma.
+data(mpdta)
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)   # NA rows would be dropped
+sa_model <- feols(lemp ~ sunab(g_sa, year) | countyreal + year,
+                  data = mpdta, cluster = ~countyreal)
+
+# coef() and vcov() have different dimensions for sunab models
 bv      <- HonestDiD:::sunab_beta_vcv(sa_model)
-betahat <- bv$beta
+betahat <- as.numeric(bv$beta)
 sigma   <- bv$sigma
-tVec    <- extract_time_periods(names(coef(sa_model)))
+tVec    <- bv$cohorts            # -4 -3 -2 0 1 2 3
 ```
+
+`sunab_beta_vcv()` is internal to HonestDiD (`:::`); check that it still exists after upgrading the package.
 
 ### From did / Callaway-Sant'Anna
 
+`aggte()` has no covariance matrix (there is no `V.analytical`). Use a universal base period and the influence function (the MCP refuses varying-base CS event studies for Steps 4-5):
+
 ```r
-cs_out <- att_gt(yname = "outcome", tname = "time", idname = "id",
-                 gname = "first_treat", data = df,
-                 control_group = "notyettreated")
-es <- aggte(cs_out, type = "dynamic")
+library(did)
+
+data(mpdta)
+cs_out <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
+                 gname = "first.treat", data = mpdta,
+                 control_group = "notyettreated",
+                 base_period = "universal",   # coefficients relative to e = -1
+                 bstrap = FALSE, cband = FALSE)
+es <- aggte(cs_out, type = "dynamic", bstrap = FALSE, cband = FALSE)
+stopifnot(cs_out$DIDparams$base_period == "universal")
+
+# Same helper as Step 4. When clustering above the unit (clustervars with
+# bstrap = TRUE), pass cluster = cs_out$DIDparams$cluster_vector: cluster
+# means of the influence function over G^2, as in did's clustered bootstrap.
+cs_event_vcov <- function(cs_es, cluster = NULL) {
+  inf <- cs_es$inf.function$dynamic.inf.func.e   # one row per unit
+  if (is.null(cluster)) return(crossprod(inf) / nrow(inf)^2)
+  means <- rowsum(inf, cluster) / as.vector(rowsum(rep(1, nrow(inf)), cluster))
+  crossprod(means) / nrow(means)^2
+}
 
 betahat <- es$att.egt
 names(betahat) <- es$egt
-sigma <- diag(es$se^2)   # Diagonal covariance from standard errors
-tVec  <- as.numeric(es$egt)
+sigma <- cs_event_vcov(es)
+tVec  <- es$egt               # includes the reference period (dropped below)
+ref   <- -1 - cs_out$DIDparams$anticipation   # omitted reference period
 ```
 
-Note: The `did` package returns standard errors, not a full covariance matrix. Using `diag(se^2)` assumes zero covariance between event-study coefficients. For CS, use `es$V.analytical` if available for the full matrix.
+With `base_period = "varying"` the pre-period coefficients are period-to-period changes, not deviations from a common reference period as HonestDiD assumes; HonestDiD's internal `honest_did()` method for `aggte` objects stops with "Use a universal base period for honest_did". The diagonal `diag(es$se^2)` ignores correlations up to 0.73 between the coefficients; on `mpdta` it makes the original CI for the post-period average 32% too narrow ([-0.104, -0.051] instead of [-0.116, -0.039]).
 
 ### From Gardner / did2s
 
+**Do not use did2s (or staggered) pre-period coefficients for Steps 4-5.** did2s fits its first stage on the pre-treatment observations of the treated units, so their pre-period residuals are mechanically small and the coefficients are not comparable placebo estimates; staggered's pre-period estimates assume random treatment timing. Use a CS or SA event study for pretrends and HonestDiD; the MCP warns when a did2s or staggered event study reaches Steps 4-5. If you need the matched did2s covariance for the post-period effects, match coefficients by name:
+
 ```r
-# gardner_es is the did2s fit from Step 3. Match by names, not matrix position.
+# gardner_es: the did2s event study from Step 3, fitted with did2s_keep_all().
+# Match by names, not matrix position.
 beta_all <- coef(gardner_es)
 nms <- names(beta_all)
 keep <- grepl("^rel_time::", nms)
@@ -126,57 +150,46 @@ sigma <- sigma[valid, valid, drop = FALSE]
 stopifnot(all(is.finite(sigma)))
 ```
 
-Use the actual relative-time variable's coefficient prefix if it differs from
-`rel_time`. The MCP wrapper uses `.did2s_rel`. Preserve the off-diagonal entries.
+Use the actual relative-time variable's coefficient prefix if it differs from `rel_time`. The MCP wrapper uses `.did2s_rel`. Preserve the off-diagonal entries.
 
 ### From didimputation / BJS
 
-`did_imputation()` returns a `data.table`, not a fixest object. Extract coefficients from the columns:
+`did_imputation()` returns a data.table with standard errors only, so the covariance is a diagonal approximation. Label results based on it as such:
 
 ```r
-bjs_model <- did_imputation(data = dt, yname = "outcome",
-                            gname = "first_treat", tname = "year",
-                            idname = "unit_id", horizon = TRUE)
+library(didimputation)
+bjs_model <- did_imputation(data = mpdta, yname = "lemp",
+                            gname = "first.treat", tname = "year",
+                            idname = "countyreal",
+                            horizon = TRUE, pretrends = TRUE)
 
-# did_imputation() returns a data.table, not a fixest object.
 betahat <- bjs_model$estimate
 names(betahat) <- bjs_model$term
-sigma   <- diag(bjs_model$std.error^2)  # Diagonal approximation
+sigma   <- diag(bjs_model$std.error^2)   # diagonal approximation
 tVec    <- extract_time_periods(bjs_model$term)
 ```
 
 ### Period Structure Validation
 
-Before passing coefficients to HonestDiD, validate the period structure:
-
 ```r
-validate_periods <- function(tVec) {
-  base_index <- which(tVec == -1)
-
-  if (length(base_index) == 1) {
-    # Base period present (e.g., CS output) — will be excluded for HonestDiD
-    pre_indices  <- which(tVec < -1)
-    post_indices <- which(tVec >= 0)
-  } else if (length(base_index) == 0) {
-    # Base period already excluded (e.g., SA via sunab_beta_vcv)
-    pre_indices  <- which(tVec < 0)
-    post_indices <- which(tVec >= 0)
-  } else {
-    stop("Multiple periods with tVec == -1 found")
-  }
-
+validate_periods <- function(tVec, reference = -1) {
+  base_index <- which(tVec == reference)
+  if (length(base_index) > 1) stop("Multiple periods equal to the reference period")
+  pre_indices  <- which(tVec < reference)
+  post_indices <- which(tVec > reference)
   if (length(pre_indices) == 0)
-    stop("At least one pre-treatment period required")
+    stop("At least one pre-treatment period (before the reference) required")
   if (length(post_indices) == 0)
-    stop("At least one post-treatment period (t >= 0) required")
-
+    stop("At least one post-treatment period required")
   list(pre = pre_indices, post = post_indices, base = base_index)
 }
 ```
 
+With anticipation, the reference period is `-1 - anticipation`; pass it as `reference`.
+
 ### Subsetting for HonestDiD
 
-HonestDiD expects coefficients with the base period (t = -1) **excluded**. Subset betahat and sigma to pre + post indices only:
+HonestDiD expects the coefficients **without** the reference period, pre-periods first:
 
 ```r
 ps <- validate_periods(tVec)
@@ -196,529 +209,514 @@ numPostPeriods <- length(ps$post)
 ### Installation
 
 ```r
-install.packages("HonestDiD")  # now on CRAN
+install.packages("HonestDiD")
 ```
+
+The solvers come from its imports `CVXR`, `lpSolveAPI` and `Rglpk` (not `ROI`); they install with the package.
 
 ### Core Functions
 
-**`createSensitivityResults_relativeMagnitudes(betahat, sigma, numPrePeriods, numPostPeriods, Mbarvec, ...)`**
+**`createSensitivityResults_relativeMagnitudes(betahat, sigma, numPrePeriods, numPostPeriods, bound = "deviation from parallel trends", method = "C-LF", Mbarvec = NULL, l_vec = basisVector(1, numPostPeriods), gridPoints = 1000, grid.ub = NA, grid.lb = NA, ...)`**
 
-Constructs robust confidence intervals under the assumption that post-treatment trend violations are bounded by M times the maximum pre-treatment violation.
+Robust confidence intervals when the change in the post-treatment violation between consecutive periods is at most M̄ times the largest such change before treatment.
+- `Mbarvec`: M̄ values. `NULL` gives `seq(0, 2, length.out = 10)`; this guide uses `c(0, 0.5, 1, 1.5, 2)` plus bisection for the breakdown.
+- `l_vec`: weights defining the target. **The default is the first post-period effect only**, not an average. See [Choosing the Target](#choosing-the-target).
+- `grid.lb`, `grid.ub`: the range searched for the confidence interval. The default is `-20 * sd` to `20 * sd`, where `sd` is the standard error of the target estimate. The warning "CI is open at one of the endpoints; CI length may not be accurate" means the interval reached that range; widen it (see `did-troubleshooting.md`).
 
-Parameters:
-- `betahat`: Coefficient vector (pre + post periods, **excluding** base period)
-- `sigma`: Corresponding covariance matrix
-- `numPrePeriods`: Number of pre-treatment periods in betahat
-- `numPostPeriods`: Number of post-treatment periods in betahat
-- `Mbarvec`: Vector of M values to test (e.g., `seq(0.5, 2, by = 0.5)`)
-- `l_vec`: Weights on post-treatment periods (default: equal weights)
+**`createSensitivityResults(betahat, sigma, numPrePeriods, numPostPeriods, method = NULL, Mvec = NULL, l_vec = basisVector(1, numPostPeriods), ...)`**
 
-> **Performance warning (real-world rule of thumb)**: The ARP CI computation
-> inside `createSensitivityResults_relativeMagnitudes` scales poorly with
-> `numPrePeriods` and is roughly linear in `length(Mbarvec)`. On a 10-pre,
-> 6-post event study a single Mbar value can take ~70s; 4 Mbar values = ~4–5
-> minutes. **Slice the event study to a reasonable window** (e.g. pre/post in
-> `[-5, 5]`) before calling. Subset `beta`, `sigma`, and `tVec` consistently:
+Smoothness restrictions (the slope of the violation changes by at most M per period).
+- `method`: `"FLCI"` (the default without shape restrictions), `"Conditional"`, `"C-F"` or `"C-LF"`, capitalized exactly as shown; `"conditional"` errors.
+- `Mvec`: leave `NULL` for a data-driven grid. M is in outcome units per period squared, so fixed values like `c(0, 0.01, 0.02)` mean different things for different outcomes.
+
+**`constructOriginalCS(betahat, sigma, numPrePeriods, numPostPeriods, l_vec = basisVector(1, numPostPeriods), alpha = 0.05)`**
+
+The original (non-robust) confidence interval for the same target.
+
+> **Run time.** Each M̄ value solves a grid of linear programs. Measured here: about 2.4 s per value on `mpdta` (3 pre, 4 post periods); about 25-30 s per value on `LWdata_EventStudy` (9 pre, 23 post). Restrict the event study to a pre-specified window (the MCP keeps at most 5 pre and 5 post periods) and subset `betahat`, `sigma` and `tVec` together:
 > ```r
-> keep <- tVec >= -5 & tVec <= 5 & tVec != -1   # also drop reference period
-> betahat_k <- betahat[keep]
-> sigma_k   <- sigma[keep, keep, drop = FALSE]
-> tVec_k    <- tVec[keep]
-> n_pre     <- sum(tVec_k < 0)
-> n_post    <- sum(tVec_k >= 0)
+> keep_w   <- tVec >= -5 & tVec <= 5 & tVec != -1   # also drop the reference
+> betahat_w <- betahat[keep_w]
+> sigma_w   <- sigma[keep_w, keep_w, drop = FALSE]
+> tVec_w    <- tVec[keep_w]
 > ```
-> This mirrors the MCP's `did_honest_sensitivity` default behavior and keeps
-> runtime under ~30s per dataset.
 
-**`createSensitivityResults(betahat, sigma, numPrePeriods, numPostPeriods, method, Mvec)`**
+### Choosing the Target
 
-Alternative using smoothness restrictions on trend violations.
-- `method`: `"FLCI"` (fixed-length CIs) or `"conditional"`
-- `Mvec`: Smoothness parameter values
+HonestDiD reports a confidence interval for one linear combination `l_vec' * beta_post` of the post-period coefficients (all `t > ref`). State which one:
 
-**`constructOriginalCS(betahat, sigma, numPrePeriods, numPostPeriods)`**
+| Target | `l_vec` | When |
+|---|---|---|
+| Average of the effects at `e >= 0` (this skill's default; MCP `target = "post_average"`) | `target_l_vec(post_t, "post_average")` | Summary effect over the event window |
+| Effect at `e = 0` (MCP `target = "first_post"`) | `target_l_vec(post_t, "first_post")` | Immediate effect |
+| Effect at post-period k (HonestDiD's default is k = 1) | `basisVector(k, numPostPeriods)` | A specific horizon |
 
-Constructs the original (non-robust) confidence set for comparison.
+With anticipation, the post block also holds the anticipation periods between the reference period and 0; they get weight 0, as in the MCP:
+
+```r
+# post_t: event times of the post-period coefficients (t > ref), in order
+target_l_vec <- function(post_t, target = c("post_average", "first_post")) {
+  target <- match.arg(target)
+  at_or_after <- post_t >= 0
+  if (!any(at_or_after)) stop("No post-treatment event time e >= 0.")
+  if (target == "first_post") {
+    return(as.numeric(seq_along(post_t) == which(at_or_after)[1]))
+  }
+  ifelse(at_or_after, 1 / sum(at_or_after), 0)
+}
+target_l_vec(c(-1, 0, 1, 2))   # anticipation at e = -1: 0, 1/3, 1/3, 1/3
+```
+
+The choice matters. For SA on `mpdta`, the original CI for the first post-period effect is [-0.043, 0.003] (covers zero), while for the post-period average it is [-0.117, -0.038].
 
 ### Complete Example
 
 ```r
 library(HonestDiD)
-library(fixest)
 
-# Step 1: Estimate event study
-# NOTE: sunab() drops rows where gname is NA. Convert never-treated to Inf first.
-# df$cohort[is.na(df$cohort)] <- Inf
-sa_model <- feols(outcome ~ sunab(cohort, period) | id + period,
-                  data = df, cluster = ~id)
-bv      <- HonestDiD:::sunab_beta_vcv(sa_model)
-betahat <- bv$beta
-sigma   <- bv$sigma
-tVec    <- extract_time_periods(names(coef(sa_model)))
-
-# Step 2: Validate and subset
+# betahat, sigma, tVec from the SA extraction above
 ps <- validate_periods(tVec)
 keep <- c(ps$pre, ps$post)
 beta_sub  <- betahat[keep]
 sigma_sub <- sigma[keep, keep]
+n_pre  <- length(ps$pre)
+n_post <- length(ps$post)
+l_avg  <- target_l_vec(tVec[ps$post])   # target: average of the effects at e >= 0
 
-# Step 3: Relative magnitudes sensitivity analysis
-honest_rm <- createSensitivityResults_relativeMagnitudes(
-  betahat = beta_sub,
-  sigma = sigma_sub,
-  numPrePeriods = length(ps$pre),
-  numPostPeriods = length(ps$post),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-
-print(honest_rm)
-
-# Step 4: Construct original CI for comparison
 original_ci <- constructOriginalCS(
-  betahat = beta_sub,
-  sigma = sigma_sub,
-  numPrePeriods = length(ps$pre),
-  numPostPeriods = length(ps$post))
+  betahat = beta_sub, sigma = sigma_sub,
+  numPrePeriods = n_pre, numPostPeriods = n_post, l_vec = l_avg)
 
-# Step 5: Sensitivity plot (robust first, original second)
+honest_rm <- createSensitivityResults_relativeMagnitudes(
+  betahat = beta_sub, sigma = sigma_sub,
+  numPrePeriods = n_pre, numPostPeriods = n_post,
+  l_vec = l_avg, Mbarvec = c(0, 0.5, 1, 1.5, 2))
+print(honest_rm)
+# SA on mpdta: original [-0.117, -0.038]; Mbar = 0.5 [-0.155, 0.001];
+# Mbar = 1 [-0.211, 0.057]
+
 createSensitivityPlot_relativeMagnitudes(
-  robustResults = honest_rm,
-  originalResults = original_ci)
+  robustResults = honest_rm, originalResults = original_ci)
 ```
 
-### Finding the Breakdown M
+### Finding the Breakdown Value
 
-The breakdown M is the smallest value where the robust CI includes zero (effect becomes insignificant):
+The breakdown value is the **largest** M̄ whose robust confidence interval still excludes zero. It is 0 when the original interval already covers zero. When every tested M̄ excludes zero, the breakdown is "at least" the largest tested value (censored). As in the MCP, test a coarse grid, then bisect between the last excluding and the first covering grid value:
 
 ```r
-find_breakdown_M <- function(honest_results) {
-  # Check if results include zero for each M
-  for (i in seq_len(nrow(honest_results))) {
-    lb <- honest_results$lb[i]
-    ub <- honest_results$ub[i]
-    if (lb <= 0 && ub >= 0) {
-      return(honest_results$Mbar[i])
-    }
-  }
-  return(NULL)  # Effect robust to all tested M values
+ci_excludes_zero <- function(lb, ub) {
+  is.finite(lb) & is.finite(ub) & (lb > 0 | ub < 0)
 }
 
-breakdown <- find_breakdown_M(honest_rm)
+# Walk the grid upward and stop at the first robust CI that covers zero, so a
+# numerically non-monotone grid cannot overstate the breakdown
+find_breakdown_M <- function(robust, original, m_col = "Mbar") {
+  if (!ci_excludes_zero(original$lb, original$ub)) {
+    return(list(breakdown = 0, censored = FALSE, lo = NA, hi = NA))
+  }
+  robust <- robust[order(robust[[m_col]]), ]
+  m <- robust[[m_col]]
+  first_cover <- which(!ci_excludes_zero(robust$lb, robust$ub))[1]
+  if (is.na(first_cover)) {
+    return(list(breakdown = max(m), censored = TRUE, lo = NA, hi = NA))
+  }
+  lo <- if (first_cover > 1) m[first_cover - 1] else NA
+  list(breakdown = if (is.na(lo)) 0 else lo, censored = FALSE,
+       lo = lo, hi = m[first_cover])
+}
+
+# Bisection between an excluding (lo) and a covering (hi) value;
+# run_one(m) returns the robust CI at a single M-bar
+refine_breakdown <- function(run_one, lo, hi, steps = 6) {
+  for (k in seq_len(steps)) {
+    mid <- (lo + hi) / 2
+    ci <- run_one(mid)
+    if (ci_excludes_zero(ci$lb, ci$ub)) lo <- mid else hi <- mid
+  }
+  lo
+}
+
+# Original CI, robust grid and refined breakdown for one target
+honest_rm_breakdown <- function(betahat, sigma, numPrePeriods, numPostPeriods,
+                                l_vec, Mbarvec = c(0, 0.5, 1, 1.5, 2)) {
+  args <- list(betahat = betahat, sigma = sigma, numPrePeriods = numPrePeriods,
+               numPostPeriods = numPostPeriods, l_vec = l_vec)
+  run_one <- function(m) do.call(createSensitivityResults_relativeMagnitudes,
+                                 c(args, list(Mbarvec = m)))
+  original <- do.call(constructOriginalCS, args)
+  robust <- run_one(Mbarvec)
+  bd <- find_breakdown_M(robust, original)
+  if (!bd$censored && is.finite(bd$lo) && is.finite(bd$hi)) {
+    bd$breakdown <- refine_breakdown(run_one, bd$lo, bd$hi)
+  }
+  list(original = original, robust = robust,
+       breakdown = bd$breakdown, censored = bd$censored)
+}
+
+sens <- honest_rm_breakdown(beta_sub, sigma_sub, n_pre, n_post, l_vec = l_avg)
+cat(sprintf("Breakdown Mbar: %s%.2f\n",
+            if (sens$censored) "at least " else "", sens$breakdown))
+# SA on mpdta: 0.48 (the grid alone gives 0: Mbar = 0 excludes zero, 0.5 does not)
 ```
 
-### Breakdown M Interpretation
+Each bisection step is one more HonestDiD call (about 2.4 s on `mpdta`).
 
-| Breakdown M | Evidence Strength | Interpretation |
-|-------------|-------------------|----------------|
-| NULL (none) | **Strong** | Effect remains significant for all tested M values. Robust to substantial parallel trends violations. |
-| < 1 | **Weak** | Effect fragile. Even if post-treatment violations are *smaller* than pre-treatment, the effect could be spurious. |
-| 1 - 1.5 | **Moderate** | Effect robust if post-treatment violations are similar in magnitude to pre-treatment violations. |
-| > 1.5 | **Fairly robust** | Post-treatment violations would need to be substantially *larger* than pre-treatment violations to invalidate the finding. |
+### Breakdown Interpretation
 
-**Recommendations based on breakdown M:**
-- NULL or > 2: Results appear robust to parallel trends violations
-- 1 to 2: Moderate robustness; report sensitivity analysis prominently
-- < 1: Results are fragile; interpret with substantial caution
+| Breakdown M̄ | Interpretation |
+|-------------|----------------|
+| 0 (original CI covers zero) | Not significant even under exact parallel trends; sensitivity analysis cannot make it significant |
+| Between 0 and 1 | Significance survives only if post-treatment violations change less than the largest pre-treatment change |
+| 1 to 2 | Survives violations as large as the largest pre-treatment change, up to twice as large |
+| At least 2 (censored at the grid maximum) | Survives violations more than twice the largest pre-treatment change; extend the grid to locate the breakdown |
+
+M̄ is relative to the pre-treatment estimates, so a breakdown of 0.5 is reassuring when pre-treatment changes are large in economic terms and worrying when they are tiny. Report the breakdown with the robust CIs, the target and the restriction.
+
+### Smoothness Restrictions
+
+```r
+honest_sd <- createSensitivityResults(
+  betahat = beta_sub, sigma = sigma_sub,
+  numPrePeriods = n_pre, numPostPeriods = n_post,
+  l_vec = l_avg, Mvec = NULL, method = "FLCI")
+print(honest_sd)   # 10 data-driven M values starting at 0
+```
 
 ### When the Baseline Effect Is Non-Significant
 
-If the original CI already covers zero (e.g., [-0.085, 0.138]), the effect is not significant even under exact parallel trends. In this case:
+If the original CI covers zero, the effect is not significant even under exact parallel trends:
 
-- **Breakdown M is trivially small**: The smallest tested M value will be the breakdown, since even zero violation already includes zero.
-- **HonestDiD cannot rescue an already-insignificant finding**: Sensitivity analysis widens the CI; if it already covers zero, all robust CIs will too.
-- **What to report**: State the original CI and note that sensitivity analysis confirms the null result is robust. Focus on effect size interpretation and statistical power (Step 4) — is the non-significance due to a true null or insufficient power?
-- **Power matters most here**: If detectable slope at 50% power is large relative to the treatment effect, the pre-test is uninformative and the null finding may reflect low power rather than no effect.
-
-**Auto-Detection for Insignificant Baseline:**
+- **Breakdown value is 0** by definition.
+- **HonestDiD cannot rescue an insignificant finding**: robust intervals are wider than the original.
+- **What to report**: the original CI, and whether it rules out effects of a size that matters (see the null branch of the [Final Evidence Assessment](#final-evidence-assessment)).
 
 ```r
-detect_insignificant_baseline <- function(betahat_sub, sigma_sub, numPrePeriods, numPostPeriods) {
-  # Construct original CI
+detect_insignificant_baseline <- function(betahat_sub, sigma_sub, numPrePeriods,
+                                          numPostPeriods, l_vec) {
   original <- constructOriginalCS(
     betahat = betahat_sub, sigma = sigma_sub,
-    numPrePeriods = numPrePeriods, numPostPeriods = numPostPeriods)
-
-  covers_zero <- original$lb <= 0 & original$ub >= 0
-
+    numPrePeriods = numPrePeriods, numPostPeriods = numPostPeriods,
+    l_vec = l_vec)
+  covers_zero <- !ci_excludes_zero(original$lb, original$ub)
   if (covers_zero) {
-    cat("BASELINE EFFECT IS NON-SIGNIFICANT.\n")
-    cat(sprintf("  Original CI: [%.4f, %.4f] — covers zero.\n", original$lb, original$ub))
-    cat("  Breakdown M is trivially achieved (smallest M = breakdown).\n")
-    cat("  HonestDiD cannot rescue an already-insignificant finding.\n")
-    cat("  Focus on: (1) effect size interpretation, (2) power analysis (Step 4),\n")
-    cat("  (3) whether non-significance reflects a true null or insufficient power.\n")
+    cat(sprintf("Original CI [%.4f, %.4f] covers zero: breakdown = 0.\n",
+                original$lb, original$ub))
+    cat("Judge the null by the CI width, not by HonestDiD.\n")
   }
   invisible(list(covers_zero = covers_zero, original_ci = original))
 }
+
+# The first post-period effect for SA on mpdta is not significant:
+detect_insignificant_baseline(beta_sub, sigma_sub, n_pre, n_post,
+                              l_vec = target_l_vec(tVec[ps$post], "first_post"))
 ```
 
 ### Pre-Period Selection for HonestDiD
 
-HonestDiD's relative magnitudes approach uses the **maximum pre-treatment violation** as the baseline for bounding post-treatment violations. When compositionally thin event times (see "Compositional Effects in CS Dynamic Aggregation" in `did-step-3-estimation.md`) produce large noisy pre-treatment coefficients, this inflates the baseline and makes the sensitivity analysis overly conservative.
+Relative magnitudes scale the bound by the **largest pre-treatment change**. Noisy long leads that rest on few cohorts (see "Compositional Effects in CS Dynamic Aggregation" in `did-step-3-estimation.md`) raise that baseline and widen the robust intervals.
 
-**Symptom**: Breakdown M is low with all pre-periods but substantially higher when restricted to near pre-periods. Example: M = 1.0 (all) vs M = 1.5 (near only) — a 50% shift in robustness assessment.
-
-**Run sensitivity with both full and restricted pre-periods:**
+Fix the pre-period window before running the analysis, and report the full window alongside any shorter one. Do not choose the window that gives the largest breakdown.
 
 ```r
-library(HonestDiD)
+ps       <- validate_periods(tVec)
+pre_all  <- ps$pre
+pre_near <- pre_all[tVec[pre_all] >= -3]     # pre-specified shorter window
+l_avg    <- target_l_vec(tVec[ps$post])
 
-# --- Full pre-period sensitivity ---
-ps_full <- validate_periods(tVec)
-keep_full <- c(ps_full$pre, ps_full$post)
-
-honest_full <- createSensitivityResults_relativeMagnitudes(
-  betahat = betahat[keep_full], sigma = sigma[keep_full, keep_full],
-  numPrePeriods = length(ps_full$pre),
-  numPostPeriods = length(ps_full$post),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-breakdown_full <- find_breakdown_M(honest_full)
-
-# --- Near pre-period sensitivity ---
-near_pre <- which(tVec >= -5 & tVec < -1)   # adjust -5 based on data
-post_idx <- which(tVec >= 0)
-keep_near <- c(near_pre, post_idx)
-
-honest_near <- createSensitivityResults_relativeMagnitudes(
-  betahat = betahat[keep_near], sigma = sigma[keep_near, keep_near],
-  numPrePeriods = length(near_pre),
-  numPostPeriods = length(post_idx),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-breakdown_near <- find_breakdown_M(honest_near)
-
-# --- Compare ---
-cat(sprintf("Breakdown M (all pre-periods):  %s\n",
-            if (is.null(breakdown_full)) "None" else sprintf("%.2f", breakdown_full)))
-cat(sprintf("Breakdown M (near pre-periods): %s\n",
-            if (is.null(breakdown_near)) "None" else sprintf("%.2f", breakdown_near)))
+sens_window <- function(pre) {
+  idx <- c(pre, ps$post)
+  honest_rm_breakdown(betahat[idx], sigma[idx, idx],
+                      numPrePeriods = length(pre),
+                      numPostPeriods = length(ps$post), l_vec = l_avg)
+}
+bd_all  <- sens_window(pre_all)
+bd_near <- sens_window(pre_near)
+cat(sprintf("Breakdown (all pre-periods):      %.2f\n", bd_all$breakdown))
+cat(sprintf("Breakdown (pre-specified window): %.2f\n", bd_near$breakdown))
+# SA on mpdta: 0.48 (e = -4..-2) and 0.55 (e = -3, -2)
 ```
 
 **Reporting guidance:**
-- **Always report both** breakdown M values when they differ
-- Explain the source: "Long-lead pre-treatment coefficients are driven by compositional changes (only late-adopting cohorts contribute at extreme event times)"
-- The **near-period analysis is usually more informative** because it uses pre-periods where the composition of contributing cohorts is stable and representative
-- If both breakdown M values are low (< 1), the result is fragile regardless of window choice
-- For "open endpoint" warnings in HonestDiD output, see `did-troubleshooting.md` Section 5
+- Report both breakdown values when they differ, with the number of cohorts behind the long leads.
+- A shorter window removes information about violations; it is a robustness check, not a replacement.
+- If both are below 1, the result is fragile regardless of the window.
+- For the "CI is open at one of the endpoints" warning, see `did-troubleshooting.md`.
 
 ### Uninformative HonestDiD Results
 
-Sometimes HonestDiD produces results that are effectively uninformative — typically when confidence intervals "explode" (become extremely wide) even at low M values.
+Sometimes robust intervals are very wide even at small M̄.
 
 **Symptoms:**
-- Robust CIs span from large negative to large positive values (e.g., [-50, 80]) at M = 0.5
-- Breakdown M is very low (< 0.5) despite seemingly clean pre-trends
-- CI width increases dramatically between M = 0.5 and M = 1.0
+- Robust CIs span large negative to large positive values at M̄ = 0.5
+- Breakdown below 0.5 despite small pre-treatment coefficients
+- CI width grows sharply between consecutive M̄ values
 
 **Causes:**
-1. **Noisy pre-periods**: Large pre-treatment coefficient magnitudes set a high baseline violation, and even small M multiples produce wide CIs
-2. **Underpowered analysis**: When the outcome is noisy relative to the effect size, both the original and robust CIs are wide
-3. **Compositionally thin pre-periods**: Long-lead estimates dominated by 1-2 cohorts inflate the baseline (see "Compositional Effects" in Step 3)
+1. **Noisy pre-periods**: a large pre-treatment change sets a high baseline.
+2. **Underpowered analysis**: noisy outcomes make both original and robust CIs wide.
+3. **Pre-periods that rest on few cohorts** (see "Compositional Effects" in Step 3).
 
 **What to do:**
-1. **Restrict pre-periods**: Use only near pre-periods (e.g., t = -5 to -2) where composition is stable. Compare breakdown M with full vs. restricted pre-periods.
-2. **Check baseline significance**: Use `detect_insignificant_baseline()` above. If the original CI already covers zero, HonestDiD cannot help.
-3. **Check power context**: Use `assess_power_context()` (Step 4). If bias/|ATT| > 100%, the analysis is fundamentally underpowered.
-4. **Report honestly**: State that sensitivity analysis is uninformative and explain why. Use `final_evidence_assessment()` below for a structured verdict.
+1. Report the pre-specified full-window and shorter-window results.
+2. Check baseline significance with `detect_insignificant_baseline()`.
+3. Check the power context with `assess_power_context()` (Step 4).
+4. State that the sensitivity analysis is uninformative and why; use `final_evidence_assessment()` below.
 
 ---
 
-
 ## DRDID: Doubly-Robust DiD with Covariates
 
-> **Prerequisites**: Before using DRDID with covariates, complete the
-> selection assessment and overlap checks in `references/did-step-3-estimation.md`
-> (Section "Iterative Parallel Trends Workflow", Steps A-C).
+> **Prerequisites**: complete the selection assessment and overlap checks in `references/did-step-3-estimation.md` ("Iterative Parallel Trends Workflow", Steps A-C).
 
 ### Installation
 
 ```r
-install.packages("DRDID")  # now on CRAN
+install.packages("DRDID")
 ```
 
 ### When to Use
 
-Use DRDID when:
-- Unconditional parallel trends is implausible but conditional parallel trends (after controlling for covariates) is more credible
-- You have a 2x2 DiD setup (2 periods, 2 groups) with covariates
-- You want double robustness: consistent if either the outcome model OR the propensity score model is correct
-- You have assessed selection mechanisms and checked covariate overlap (Step 3)
+- Unconditional parallel trends is implausible but parallel trends conditional on covariates is credible
+- A 2x2 design (two periods, two groups) with covariates
+- Double robustness: consistent if either the outcome model or the propensity score model is correct
 
 ### Core Functions
 
-**`drdid(yname, tname, idname, dname, xformla, data, panel, ...)`**
-- `dname`: Treatment group indicator (string)
-- `xformla`: Covariate formula (e.g., `~ age + educ + black`)
-- `panel`: TRUE for panel data, FALSE for repeated cross-sections
-- `boot`: Bootstrap inference (logical)
-- `nboot`: Bootstrap replications
+**`drdid(yname, tname, idname, dname, xformla = NULL, data, panel = TRUE, estMethod = "imp", weightsname = NULL, boot = FALSE, nboot = 999, inffunc = FALSE)`**
+- `dname`: 0/1 treatment-group indicator
+- `idname`: required even with `panel = FALSE` (the call errors without it)
+- `panel`: `TRUE` for panel data, `FALSE` for repeated cross-sections
 
-**`ipwdid()`** -- Inverse probability weighting DiD
-**`ordid()`** -- Outcome regression DiD
+**`ipwdid()`** -- inverse probability weighting DiD; **`ordid()`** -- outcome regression DiD
 
 ### Complete Example
+
+`nsw_long` stacks the NSW experiment (`sample == 1`, with `treated` = 0/1) and two non-experimental comparison groups (`sample == 2` CPS, `sample == 3` PSID); `experimental` is 1 for every NSW unit. Running `dname = "experimental"` on the whole data set would put NSW treated and NSW control units in one "treated" group (ATT -428, meaningless). Use the package's evaluation sample instead: NSW **control** units against CPS units. The NSW controls received no training, so the true effect is 0 and the estimate measures the estimator's remaining selection bias.
 
 ```r
 library(DRDID)
 
 data(nsw_long)
+eval_lalonde_cps <- subset(nsw_long, nsw_long$treated == 0 | nsw_long$sample == 2)
+xf <- ~ age + educ + black + married + nodegree + hisp + re74
 
-# Panel data: Doubly-robust estimator
-dr_panel <- drdid(
-  yname = "re", tname = "year", idname = "id",
-  dname = "experimental",
-  xformla = ~ age + educ + black + married + nodegree + hisp + re74,
-  data = nsw_long, panel = TRUE, boot = TRUE, nboot = 999)
-summary(dr_panel)
+dr_panel <- drdid(yname = "re", tname = "year", idname = "id",
+                  dname = "experimental", xformla = xf,
+                  data = eval_lalonde_cps, panel = TRUE)
+summary(dr_panel)   # ATT -901 (SE 394): bias, since the true effect is 0
 
-# Repeated cross-section
-rcs_data <- nsw_long
-rcs_data$id <- NULL
-dr_rcs <- drdid(
-  yname = "re", tname = "year", dname = "experimental",
-  xformla = ~ age + educ + black + married + nodegree + hisp + re74,
-  data = rcs_data, panel = FALSE, boot = TRUE, nboot = 999)
-summary(dr_rcs)
+# Repeated cross-sections: DRDID's simulated example
+data(sim_rc)
+dr_rc <- drdid(yname = "y", tname = "post", idname = "id", dname = "d",
+               xformla = ~ x1 + x2 + x3 + x4, data = sim_rc, panel = FALSE)
+summary(dr_rc)      # ATT -0.209 (SE 0.200)
 ```
 
 ### Extracting Results for Downstream Use
 
 ```r
-# Extract ATT and SE from DRDID output
-att <- dr_panel$ATT   # or dr_panel$att depending on version
+att <- dr_panel$ATT
 se  <- dr_panel$se
+ci  <- c(dr_panel$lci, dr_panel$uci)
+p_value <- 2 * pnorm(-abs(att / se))
 
-# Calculate confidence interval
-ci <- att + c(-1, 1) * 1.96 * se
-
-# p-value
-z <- att / se
-p_value <- 2 * (1 - pnorm(abs(z)))
-
-cat(sprintf("ATT: %.3f (SE: %.3f)\n", att, se))
-cat(sprintf("95%% CI: [%.3f, %.3f]\n", ci[1], ci[2]))
+cat(sprintf("ATT: %.1f (SE: %.1f)\n", att, se))
+cat(sprintf("95%% CI: [%.1f, %.1f]\n", ci[1], ci[2]))
 cat(sprintf("p-value: %.4f\n", p_value))
 ```
 
 ### Comparing Estimators
 
 ```r
-# Compare DR, IPW, and OR estimators
-dr  <- drdid(yname = "re", tname = "year", idname = "id",
-             dname = "experimental",
-             xformla = ~ age + educ + black + married + nodegree,
-             data = nsw_long, panel = TRUE)
+dr  <- drdid(yname = "re", tname = "year", idname = "id", dname = "experimental",
+             xformla = xf, data = eval_lalonde_cps, panel = TRUE)
+ipw <- ipwdid(yname = "re", tname = "year", idname = "id", dname = "experimental",
+              xformla = xf, data = eval_lalonde_cps, panel = TRUE)
+orr <- ordid(yname = "re", tname = "year", idname = "id", dname = "experimental",
+             xformla = xf, data = eval_lalonde_cps, panel = TRUE)
 
-ipw <- ipwdid(yname = "re", tname = "year", idname = "id",
-              dname = "experimental",
-              xformla = ~ age + educ + black + married + nodegree,
-              data = nsw_long, panel = TRUE)
-
-orr <- ordid(yname = "re", tname = "year", idname = "id",
-             dname = "experimental",
-             xformla = ~ age + educ + black + married + nodegree,
-             data = nsw_long, panel = TRUE)
-
-cat(sprintf("Doubly Robust ATT:        %.1f\n", dr$ATT))
-cat(sprintf("IPW ATT:                  %.1f\n", ipw$ATT))
-cat(sprintf("Outcome Regression ATT:   %.1f\n", orr$ATT))
+cat(sprintf("Doubly Robust ATT:      %.1f\n", dr$ATT))    # -901.3
+cat(sprintf("IPW ATT:                %.1f\n", ipw$ATT))   # -1021.6
+cat(sprintf("Outcome Regression ATT: %.1f\n", orr$ATT))   # -1300.6
 ```
+
+All three are biased in this exercise; the doubly robust estimate is closest to the true 0.
 
 ---
 
 ## Full Sensitivity Workflow Template
 
-Two complete templates are provided: one for the SA (fixest) path and one for the CS (did) path.
+Two complete templates on `mpdta`: SA and CS. Both use `assess_power_context()` and `joint_pretrends_test()` from Step 4 and `validate_periods()`, `target_l_vec()` and `honest_rm_breakdown()` from above.
 
 ### SA (fixest) Path
-
-Putting it all together -- from estimation through sensitivity analysis:
 
 ```r
 library(fixest)
 library(pretrends)
 library(HonestDiD)
+library(did)   # mpdta
 
-# === 1. Estimate robust event study ===
-# NOTE: sunab() drops rows where gname is NA. Convert never-treated to Inf first.
-# df$cohort[is.na(df$cohort)] <- Inf
-sa_model <- feols(outcome ~ sunab(cohort, period) | id + period,
-                  data = df, cluster = ~id)
+data(mpdta)
+
+# === 1. Estimate the event study ===
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
+sa_model <- feols(lemp ~ sunab(g_sa, year) | countyreal + year,
+                  data = mpdta, cluster = ~countyreal)
 bv      <- HonestDiD:::sunab_beta_vcv(sa_model)
-betahat <- bv$beta
+betahat <- as.numeric(bv$beta)
 sigma   <- bv$sigma
-tVec    <- extract_time_periods(names(coef(sa_model)))
+tVec    <- bv$cohorts
 
-# === 2. Power analysis ===
+# === 2. Pre-test and power (Step 4) ===
+pre <- which(tVec < 0)
+pretest <- joint_pretrends_test(betahat[pre], sigma[pre, pre])
 slope_50 <- slope_for_power(sigma = sigma, targetPower = 0.50,
                             tVec = tVec, referencePeriod = -1)
-slope_80 <- slope_for_power(sigma = sigma, targetPower = 0.80,
-                            tVec = tVec, referencePeriod = -1)
-cat(sprintf("Detectable slope at 50%% power: %.4f\n", slope_50))
-cat(sprintf("Detectable slope at 80%% power: %.4f\n", slope_80))
+power_ctx <- assess_power_context(slope_50, betahat, tVec)
 
-# === 3. HonestDiD sensitivity ===
-ps <- validate_periods(tVec)
-keep <- c(ps$pre, ps$post)
-
-honest_rm <- createSensitivityResults_relativeMagnitudes(
-  betahat = betahat[keep], sigma = sigma[keep, keep],
-  numPrePeriods = length(ps$pre),
-  numPostPeriods = length(ps$post),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-
-breakdown <- find_breakdown_M(honest_rm)
+# === 3. HonestDiD on the post-period average ===
+ps  <- validate_periods(tVec)
+idx <- c(ps$pre, ps$post)
+n_post <- length(ps$post)
+sens <- honest_rm_breakdown(betahat[idx], sigma[idx, idx],
+                            numPrePeriods = length(ps$pre),
+                            numPostPeriods = n_post,
+                            l_vec = target_l_vec(tVec[ps$post]))
 
 # === 4. Report ===
-if (is.null(breakdown)) {
-  cat("Strong evidence: effect robust to all tested M values.\n")
-} else if (breakdown < 1) {
-  cat(sprintf("Weak evidence: breakdown at M = %.2f.\n", breakdown))
-} else if (breakdown <= 1.5) {
-  cat(sprintf("Moderate evidence: breakdown at M = %.2f.\n", breakdown))
-} else {
-  cat(sprintf("Fairly robust: breakdown at M = %.2f.\n", breakdown))
-}
+cat(sprintf("Target: average of post-period effects e = %s\n",
+            paste(tVec[ps$post], collapse = ", ")))
+cat(sprintf("Original CI: [%.3f, %.3f]\n", sens$original$lb, sens$original$ub))
+cat(sprintf("Breakdown Mbar: %s%.2f\n",
+            if (sens$censored) "at least " else "", sens$breakdown))
+# mpdta: original CI [-0.117, -0.038], breakdown 0.48
 ```
 
 ### CS (did) Path
-
-Complete workflow using Callaway-Sant'Anna, which handles small cohorts more gracefully and is often the best choice when SA is unstable.
 
 ```r
 library(did)
 library(pretrends)
 library(HonestDiD)
 
-# === 1. Estimate robust event study ===
-cs_out <- att_gt(yname = "outcome", tname = "time", idname = "unit_id",
-                 gname = "first_treat", data = df,
-                 control_group = "notyettreated", est_method = "dr")
-cs_es <- aggte(cs_out, type = "dynamic", min_e = -10, max_e = 15)
+data(mpdta)
 
-# === 2. Extract coefficients (filter invalid periods) ===
-valid <- !is.na(cs_es$se) & cs_es$se > 0
-betahat <- cs_es$att.egt[valid]
-names(betahat) <- cs_es$egt[valid]
-tVec <- as.numeric(cs_es$egt[valid])
-sigma <- diag(cs_es$se[valid]^2)  # diagonal approximation
+# === 1. Estimate the event study (universal base) ===
+cs_out <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
+                 gname = "first.treat", data = mpdta,
+                 control_group = "notyettreated", base_period = "universal",
+                 bstrap = FALSE, cband = FALSE)
+cs_es <- aggte(cs_out, type = "dynamic", bstrap = FALSE, cband = FALSE)
 
-# === 3. Power analysis ===
+# === 2. Coefficients and full covariance; drop the reference period ===
+stopifnot(cs_out$DIDparams$base_period == "universal")
+ref     <- -1 - cs_out$DIDparams$anticipation
+V       <- cs_event_vcov(cs_es)
+keep_es <- cs_es$egt != ref
+betahat <- cs_es$att.egt[keep_es]
+tVec    <- cs_es$egt[keep_es]
+sigma   <- V[keep_es, keep_es]
+
+# === 3. Pre-test and power (Step 4) ===
+pre <- which(tVec < ref)
+pretest <- joint_pretrends_test(betahat[pre], sigma[pre, pre])
 slope_50 <- slope_for_power(sigma = sigma, targetPower = 0.50,
-                            tVec = tVec, referencePeriod = -1)
-cat(sprintf("Detectable slope at 50%% power: %.4f\n", slope_50))
+                            tVec = tVec, referencePeriod = ref)
+power_ctx <- assess_power_context(slope_50, betahat, tVec, referencePeriod = ref)
 
-# === 4. HonestDiD sensitivity ===
-ps <- validate_periods(tVec)
-keep <- c(ps$pre, ps$post)
-
-honest_rm <- createSensitivityResults_relativeMagnitudes(
-  betahat = betahat[keep], sigma = sigma[keep, keep],
-  numPrePeriods = length(ps$pre),
-  numPostPeriods = length(ps$post),
-  Mbarvec = seq(0.5, 2, by = 0.5))
-
-original_ci <- constructOriginalCS(
-  betahat = betahat[keep], sigma = sigma[keep, keep],
-  numPrePeriods = length(ps$pre),
-  numPostPeriods = length(ps$post))
-
-# === 5. Sensitivity plot ===
+# === 4. HonestDiD on the post-period average ===
+ps  <- validate_periods(tVec, reference = ref)
+idx <- c(ps$pre, ps$post)
+n_post <- length(ps$post)
+sens <- honest_rm_breakdown(betahat[idx], sigma[idx, idx],
+                            numPrePeriods = length(ps$pre),
+                            numPostPeriods = n_post,
+                            l_vec = target_l_vec(tVec[ps$post]))
 createSensitivityPlot_relativeMagnitudes(
-  robustResults = honest_rm,
-  originalResults = original_ci)
+  robustResults = sens$robust, originalResults = sens$original)
 
-# === 6. Report ===
-breakdown <- find_breakdown_M(honest_rm)
-overall_att <- aggte(cs_out, type = "simple")
+# === 5. Report ===
+overall_att <- aggte(cs_out, type = "simple", bstrap = FALSE, cband = FALSE)
 cat(sprintf("Overall ATT: %.4f (SE: %.4f)\n",
             overall_att$overall.att, overall_att$overall.se))
-cat(sprintf("Breakdown M: %s\n",
-            if (is.null(breakdown)) "None (robust to all tested M)"
-            else sprintf("%.2f", breakdown)))
+cat(sprintf("Post-period average: original CI [%.3f, %.3f]\n",
+            sens$original$lb, sens$original$ub))
+cat(sprintf("Breakdown Mbar: %s%.2f\n",
+            if (sens$censored) "at least " else "", sens$breakdown))
+# mpdta: overall ATT -0.0398 (SE 0.0121); original CI [-0.116, -0.039];
+# breakdown 0.48
 ```
 
 ---
 
 ## Final Evidence Assessment
 
-After completing Steps 3-5, synthesize the evidence into a structured verdict. This function integrates ATT significance, power context, pre-test results, breakdown M, and estimator agreement:
+After Steps 3-5, combine the diagnostics into one verdict. A significant effect is judged by robustness, pre-test, power and estimator agreement, in that order. A non-significant effect is judged by its confidence interval: it is evidence of a null only if the interval excludes every effect large enough to matter (`null_margin`, in outcome units, chosen before seeing the results).
 
 ```r
 final_evidence_assessment <- function(att, att_se, bias_ratio, pretest_pval,
-                                       breakdown_m, estimators_agree) {
-  cat("========================================\n")
-  cat("  FINAL EVIDENCE ASSESSMENT\n")
-  cat("========================================\n\n")
-
-  att_sig <- abs(att / att_se) > 1.96
-  powered <- bias_ratio < 1.0
+                                      breakdown_m, estimators_agree,
+                                      null_margin = NA_real_) {
+  ci <- att + c(-1, 1) * qnorm(0.975) * att_se
+  att_sig      <- ci[1] > 0 || ci[2] < 0
+  powered      <- is.finite(bias_ratio) && bias_ratio < 1
   pretest_pass <- is.na(pretest_pval) || pretest_pval > 0.05
-  robust <- is.null(breakdown_m) || breakdown_m >= 1.0
+  robust       <- is.finite(breakdown_m) && breakdown_m >= 1
+  equivalent   <- is.finite(null_margin) && ci[1] > -null_margin && ci[2] < null_margin
 
-  cat(sprintf("ATT: %.4f (SE: %.4f) — %s\n", att, att_se,
-              ifelse(att_sig, "SIGNIFICANT", "NOT SIGNIFICANT")))
-  cat(sprintf("Bias/|ATT|: %.1f%% — %s\n", 100 * bias_ratio,
-              ifelse(powered, "POWERED", "UNDERPOWERED")))
-  cat(sprintf("Pre-test p-value: %s — %s\n",
-              ifelse(is.na(pretest_pval), "N/A", sprintf("%.4f", pretest_pval)),
-              ifelse(pretest_pass, "PASS", "FAIL")))
-  breakdown_str <- if (is.null(breakdown_m)) "None" else sprintf("%.2f", breakdown_m)
-  cat(sprintf("Breakdown M: %s — %s\n", breakdown_str,
-              ifelse(robust, "ROBUST", "FRAGILE")))
-  cat(sprintf("Estimator agreement: %s\n\n", ifelse(estimators_agree, "YES", "NO")))
-
-  # Determine verdict
-  if (att_sig && pretest_pass && robust && estimators_agree) {
-    verdict <- "STRONG EVIDENCE"
-    detail <- "Significant effect, pre-test passes, robust to sensitivity analysis, estimators agree."
-  } else if (att_sig && pretest_pass && robust && !estimators_agree) {
-    verdict <- "MIXED"
-    detail <- "Significant and robust, but estimators disagree. Investigate sources of disagreement."
-  } else if (att_sig && (!pretest_pass || !robust)) {
-    verdict <- "FRAGILE"
-    detail <- "Significant effect, but fragile to parallel trends violations or pre-test fails."
-  } else if (att_sig && pretest_pass && !powered) {
-    verdict <- "SUGGESTIVE"
-    detail <- "Significant effect, but pre-test is uninformative (low power). Cannot rule out large violations."
-  } else if (!att_sig && powered && pretest_pass) {
-    verdict <- "EVIDENCE OF NULL"
-    detail <- "No significant effect despite adequate power. Consistent with no treatment effect."
-  } else if (!att_sig && !powered) {
-    verdict <- "UNINFORMATIVE"
-    detail <- "No significant effect, but analysis lacks power. Cannot distinguish null from small effect."
+  verdict <- if (att_sig) {
+    if (!pretest_pass || !robust) "FRAGILE"
+    else if (!powered) "SUGGESTIVE"
+    else if (!estimators_agree) "MIXED"
+    else "STRONG EVIDENCE"
+  } else if (!is.finite(null_margin)) {
+    "INCONCLUSIVE"
+  } else if (!equivalent) {
+    "UNINFORMATIVE"
+  } else if (pretest_pass) {
+    "EVIDENCE OF NULL"
   } else {
-    verdict <- "INCONCLUSIVE"
-    detail <- "Mixed signals across diagnostics. Report all results and let readers assess."
+    "INCONCLUSIVE"
   }
 
+  cat(sprintf("ATT %.4f, 95%% CI [%.4f, %.4f]: %s\n", att, ci[1], ci[2],
+              if (att_sig) "significant" else "not significant"))
+  cat(sprintf("Bias ratio %.2f (%s); pre-test p = %s; breakdown Mbar %.2f (%s); estimators agree: %s\n",
+              bias_ratio, if (powered) "powered" else "underpowered",
+              if (is.na(pretest_pval)) "NA" else sprintf("%.3f", pretest_pval),
+              breakdown_m, if (robust) "robust" else "fragile",
+              if (estimators_agree) "yes" else "no"))
   cat(sprintf("VERDICT: %s\n", verdict))
-  cat(sprintf("  %s\n", detail))
-
-  invisible(list(verdict = verdict, detail = detail,
-                 att_sig = att_sig, powered = powered,
-                 pretest_pass = pretest_pass, robust = robust))
+  invisible(list(verdict = verdict, att_sig = att_sig, powered = powered,
+                 pretest_pass = pretest_pass, robust = robust,
+                 equivalent = equivalent))
 }
 ```
+
+`breakdown_m` is the breakdown value from [Finding the Breakdown Value](#finding-the-breakdown-value) (0 when the original CI covers zero); a censored "at least" value counts at its lower bound.
 
 **Verdict Interpretation:**
 
 | Verdict | Meaning | Recommended Action |
 |---------|---------|-------------------|
-| STRONG EVIDENCE | All diagnostics support the finding | Report confidently with sensitivity analysis |
-| SUGGESTIVE | Effect found but power is low | Report with prominent caveats about power |
-| EVIDENCE OF NULL | Adequate power, no effect | Report as a well-powered null result |
-| UNINFORMATIVE | Low power, no effect | State that the data cannot distinguish null from small effects |
-| FRAGILE | Effect found but sensitive to violations | Report with strong caveats; discuss identification |
-| MIXED | Estimators disagree or other mixed signals | Report all results; discuss sources of disagreement |
+| STRONG EVIDENCE | Significant, pre-test passes, breakdown ≥ 1, well powered, estimators agree | Report with the sensitivity analysis |
+| MIXED | As above, but estimators disagree | Report all estimates; discuss the estimands |
+| SUGGESTIVE | Significant and robust, but the pre-test cannot detect violations comparable to the effect | Report with prominent caveats about power |
+| FRAGILE | Significant, but the pre-test fails or the breakdown is below 1 | Report with strong caveats; discuss identification |
+| EVIDENCE OF NULL | Not significant; CI within ±`null_margin`; pre-test passes | Report as an informative null |
+| UNINFORMATIVE | Not significant; CI includes effects larger than `null_margin` | The data cannot distinguish no effect from a meaningful one |
+| INCONCLUSIVE | Not significant with no margin given, or within the margin but the pre-test fails | State what would be needed to conclude |
 
-**Usage example:**
+**Usage example** (after the CS template above):
 ```r
-# After completing Steps 3-5:
 final_evidence_assessment(
   att = overall_att$overall.att,
   att_se = overall_att$overall.se,
-  bias_ratio = power_context$bias_ratio,
-  pretest_pval = ftest_result$p_value,
-  breakdown_m = breakdown,
-  estimators_agree = (comparison_cv < 0.2)
-)
+  bias_ratio = power_ctx$bias_ratio,
+  pretest_pval = pretest$p_value,
+  breakdown_m = sens$breakdown,
+  estimators_agree = TRUE,     # e.g. cv < 0.2 in Step 3's comparison
+  null_margin = 0.02)          # smallest effect that would matter (log points)
+# mpdta: significant, powered (0.44), pre-test passes (0.13), but the
+# breakdown is below 1 -> FRAGILE
 ```

@@ -1,6 +1,6 @@
 # didimputation: Additional Practical Notes (Repo-Derived)
 
-This addendum highlights repository information not duplicated in `didimputation.md`.
+This addendum highlights repository information not covered in the quick start.
 
 ## Repository Coverage
 

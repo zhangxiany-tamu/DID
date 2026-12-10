@@ -1,31 +1,37 @@
-# DIDmultiplegtDYN: Additional Practical Notes (Repo-Derived)
+# DIDmultiplegtDYN: Additional Practical Notes
 
-This addendum captures repository-level details not repeated in `DIDmultiplegtDYN.md`.
+Curated notes for `DIDmultiplegtDYN`, checked against the installed help and
+local runs of version 2.3.0 (2026-12-09). CRAN has 2.4.1, not yet validated here.
 
 ## Repository Coverage
 
 - **Repo**: [Credible-Answers/did_multiplegt_dyn](https://github.com/Credible-Answers/did_multiplegt_dyn)
-- Current version: `DIDmultiplegtDYN 2.3.0`
-- Exported function: `did_multiplegt_dyn`
+- Exported function: `did_multiplegt_dyn`, with `print`, `summary`, and `rnames` methods.
+- Data: `favara_imbs` (Favara and Imbs 2015).
 
-## Repo-Only Insights
+## Verified Behavior
 
-- Two local code branches coexist; behavior can differ by branch/version.
-- The modern branch includes dedicated helpers for normalization, bootstrap, design diagnostics, and print/summary methods.
-- A companion package path (`did_multiplegt_dyn_all_pl`) indicates an alternative workflow for all-placebo reporting.
+- 2.3.0 needs `library(polars)` before the call; with polars only loaded as a
+  namespace, estimation fails with "object 'pl' not found".
+- The result has `args`, `results`, `coef`, and `plot`. `results$Effects` and
+  `results$Placebos` are matrices; `results$p_jointeffects` and
+  `results$p_jointplacebo` hold the joint tests.
+- `plot` is a `ggplot` object even with `graph_off = TRUE`.
+- Standard errors are clustered at the group level by default; `cluster` can
+  only choose a coarser level.
+- Without `continuous`, a design in which every group starts at a different
+  dose stops with a "Design Restriction 1" error.
 
-## Useful Files (on GitHub)
+## Inference With `continuous`
 
-- `R/R/did_multiplegt_dyn.R` — Core estimation
-- `R/R/did_multiplegt_bootstrap.R` — Bootstrap inference
-- `R/R/did_multiplegt_dyn_design.R` — Design diagnostics
-
-## Practical Upgrade Pattern
-
-- Pin one branch/version before analysis and keep it fixed across all replication runs.
-- For complex treatment paths, rely on helper diagnostics (`*_design`, `*_by_check`) before interpreting effects.
+- The help warns that variances with `continuous` lack a proven asymptotic
+  normality result; they are conservative with a correct polynomial order and
+  can be liberal when the order is too high.
+- Use `bootstrap = <replications>` (clustered when `cluster` is set). It is slow:
+  50 replications took about 3 minutes on a 3,200-row panel.
 
 ## Consistency Checks
 
-- If `same_switchers_pl` is used, enforce compatibility with other option toggles.
-- Verify placebo/effect horizon feasibility before long event-study grids.
+- Verify placebo and effect horizons are feasible before long event-study grids.
+- If `same_switchers_pl` is used, check compatibility with the other options.
+- Report the polynomial order used with `continuous`.

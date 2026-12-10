@@ -2,401 +2,406 @@
 
 ## Contents
 - [Method Selection Table](#method-selection-table)
+- [Package Status (2026-12-09)](#package-status-2026-12-09)
 - [1. de Chaisemartin-D'Haultfoeuille Family](#1-de-chaisemartin-dhaultfoeuille-family)
-- [2. Generalized Synthetic Control (gsynth)](#2-generalized-synthetic-control-gsynth)
+- [2. Counterfactual Estimators (fect) and gsynth](#2-counterfactual-estimators-fect-and-gsynth)
 - [3. Synthetic Difference-in-Differences (synthdid)](#3-synthetic-difference-in-differences-synthdid)
 - [4. Extended TWFE (etwfe)](#4-extended-twfe-etwfe)
-- [5. Yatchew Linearity Test (YatchewTest)](#5-yatchew-linearity-test-yatchewtest)
+- [5. Continuous Dose with Staggered Adoption (contdid)](#5-continuous-dose-with-staggered-adoption-contdid)
+- [6. Triple Differences (triplediff)](#6-triple-differences-triplediff)
+- [7. Yatchew Linearity Test (YatchewTest)](#7-yatchew-linearity-test-yatchewtest)
+- [Other Packages](#other-packages)
 - [Choosing the Right Advanced Method](#choosing-the-right-advanced-method)
 
-Methods for special cases: non-binary/reversible treatments, synthetic control hybrids, extended TWFE, and functional form testing.
+Methods for designs outside the binary, absorbing, staggered core: reversible,
+non-binary, or continuous treatments; designs without untreated units; triple
+differences; synthetic-control hybrids; extended TWFE; and functional-form tests.
+Each package has a quick start and notes under `packages/` (see the
+[package index](package-index.md)). For arguments, read installed help with
+`Rscript scripts/package-doc.R PACKAGE TOPIC` from the skill directory.
 
 ## Method Selection Table
 
-| Method | Package | When to Use |
-|--------|---------|-------------|
-| de Chaisemartin-D'Haultfoeuille | `DIDmultiplegt` / `DIDmultiplegtDYN` | Non-binary, reversible, or continuous treatment |
-| Generalized Synthetic Control | `gsynth` | Multiple treated units with interactive fixed effects |
-| Synthetic DiD | `synthdid` | Block treatment (all treated units start simultaneously) |
-| Extended TWFE | `etwfe` | Staggered adoption; Wooldridge's approach |
-| Yatchew Linearity Test | `YatchewTest` | Testing functional form assumptions in DiD |
+| Design | Package | Main call |
+|--------|---------|-----------|
+| Treatment switches on and off, or is non-binary and changes over time | `DIDmultiplegtDYN` | `did_multiplegt_dyn()`; add `continuous =` when every group starts at a different dose |
+| Binary treatment that switches on and off; factor-model counterfactuals | `fect` | `fect(method = "fe" / "ife" / "mc")` |
+| One adoption date, every unit gets a dose, some doses near zero (no untreated units) | `DIDHAD` | `did_had()` |
+| Units adopt a fixed continuous dose (staggered), some stay untreated | `contdid` | `cont_did()` |
+| Treatment enabled by group, taken up only by an eligible subgroup | `triplediff` | `ddd()`, `agg_ddd()` |
+| Block adoption with few treated units | `synthdid` | `synthdid_estimate()` |
+| Absorbing treatment, interactive fixed effects | `gsynth` (wrapper around `fect`) | `gsynth()` |
+| Staggered absorbing treatment with a regression interface | `etwfe` | `etwfe()`, `emfx()` |
+| Is the dose-response linear? | `YatchewTest` | `yatchew_test()` |
+
+## Package Status (2026-12-09)
+
+- `DIDmultiplegt` 2.0.0 is a dispatcher, `did_multiplegt(mode = c("dyn", "had", "old"))`,
+  with no `estimator` argument. Call `DIDmultiplegtDYN` or `DIDHAD` directly.
+- Since 1.3.0, `gsynth` is a thin wrapper around `fect::fect(method = "gsynth")`;
+  it refuses reversible treatment.
+- `pretrends` and `synthdid` are GitHub-only and dormant since early 2024.
+- `staggered` (a P0 estimator) must fix its CRAN check issues before 2027-01-09
+  or it will be archived. Keep `did` and `didimputation` comparisons ready; if it
+  is archived, install it from GitHub (`jonathandroth/staggered`) and record the commit.
+- Updates worth taking after validation: `did` 2.5.x reports clustered standard
+  errors without the bootstrap (`clustervars` with `bstrap = FALSE`); `fixest`
+  users should skip 0.14.0-0.14.1, whose `vcov()` does not return a plain matrix
+  (fixed in 0.14.2).
 
 ---
 
 ## 1. de Chaisemartin-D'Haultfoeuille Family
 
-This family handles the most general treatment structures: non-binary, non-absorbing (reversible), and continuous treatments. Two packages implement different versions.
+These estimators cover the most general treatment paths: non-binary,
+non-absorbing (reversible), and continuous treatments, and designs in which no
+unit stays untreated.
 
 ### When to Use Which
 
-| Package | Function | Best For |
-|---------|----------|----------|
-| `DIDmultiplegt` | `did_multiplegt(..., estimator = "dyn")` | Event studies; also offers `"stat"`, `"had"` modes |
-| `DIDmultiplegtDYN` | `did_multiplegt_dyn()` | Pure dynamic/event study analysis (newer, standalone) |
-
-Use **DIDmultiplegtDYN** for straightforward dynamic event studies. Use **DIDmultiplegt** when you need static (`"stat"`) or heterogeneity-adjusted (`"had"`) modes, or when you want all modes from one interface.
-
-### DIDmultiplegt
-
-#### Installation
-```r
-install.packages("DIDmultiplegt", force = TRUE)
-```
-
-#### Key Function
-```r
-did_multiplegt(
-  df,              # Data frame
-  Y,               # Outcome variable name
-  G,               # Group identifier
-  T,               # Time variable
-  D,               # Treatment variable (can be non-binary)
-  estimator,       # "stat", "dyn", "had", or "old"
-  effects = NULL,  # Number of dynamic effects (for "dyn")
-  placebo = NULL,  # Number of placebo tests
-  cluster = NULL,  # Clustering variable
-  controls = NULL  # Control variables
-)
-```
-
-#### Complete Example
-```r
-library(DIDmultiplegt)
-
-data("wagepan", package = "DIDmultiplegt")
-
-# Static estimator
-result_static <- did_multiplegt(
-  df = wagepan, Y = "lwage", G = "nr", T = "year", D = "union",
-  estimator = "stat")
-print(result_static)
-
-# Dynamic / event study estimator
-result_dynamic <- did_multiplegt(
-  df = wagepan, Y = "lwage", G = "nr", T = "year", D = "union",
-  estimator = "dyn", effects = 5, placebo = 2)
-plot(result_dynamic)
-```
+| Package | Function | Use for |
+|---------|----------|---------|
+| `DIDmultiplegtDYN` | `did_multiplegt_dyn()` | Event studies with binary, discrete, or continuous treatments that may switch on and off or change several times |
+| `DIDHAD` | `did_had()` | Heterogeneous adoption: one adoption date, no untreated units, some doses near zero |
+| `DIDmultiplegt` | `did_multiplegt(mode = ...)` | Dispatcher only: `"dyn"` calls `did_multiplegt_dyn()`, `"had"` calls `did_had()`, `"old"` keeps the 2020 DID_M estimator for replication |
 
 ### DIDmultiplegtDYN
 
-#### Installation
-```r
-install.packages("DIDmultiplegtDYN")
-# Development version:
-# devtools::install_github("Credible-Answers/did_multiplegt_dyn/R")
-```
+Install with `install.packages("DIDmultiplegtDYN")`. Version 2.3.0 also needs
+`polars` attached (`install.packages("polars", repos = "https://rpolars.r-universe.dev")`);
+without it, estimation fails with "object 'pl' not found".
 
-#### Key Function
 ```r
-did_multiplegt_dyn(
-  df,              # Data frame
-  outcome,         # Outcome variable name
-  group,           # Group identifier
-  time,            # Time variable
-  treatment,       # Treatment variable
-  effects,         # Number of post-treatment effects
-  placebo,         # Number of pre-treatment periods
-  controls = NULL, # Control variables
-  cluster = NULL   # Clustering variable
-)
-```
-
-#### Complete Example
-```r
+library(polars)
 library(DIDmultiplegtDYN)
 
 data(favara_imbs)
 
-# Dynamic estimation with placebo tests
 result <- did_multiplegt_dyn(
-  df = favara_imbs,
-  outcome = "Dl_vloans_b",
-  group = "county",
-  time = "year",
-  treatment = "inter_bra",
-  effects = 8,
-  placebo = 3,
-  cluster = "state_n")
-
-summary(result)
-plot(result,
-     main = "Banking Deregulation Effects",
-     xlab = "Years Since Deregulation",
-     ylab = "Effect on Log Loan Volume Change")
+  df = favara_imbs, outcome = "Dl_vloans_b", group = "county", time = "year",
+  treatment = "inter_bra",           # deregulation index; increases over time
+  effects = 8, placebo = 3, cluster = "state_n", graph_off = TRUE
+)
+summary(result)                      # effects, placebos, joint tests
+result$plot                          # ggplot event-study graph
 ```
+
+**Continuous period-one treatment.** If every group starts at a different dose,
+no two groups share a baseline and the command stops with a "Design Restriction 1"
+error. `continuous = k` models the status-quo outcome evolution as a degree-k
+polynomial in the period-one dose:
+
+```r
+library(polars)
+library(DIDmultiplegtDYN)
+
+set.seed(42)
+G <- 400
+d0 <- runif(G)                                   # distinct period-one doses
+switch_at <- ifelse(runif(G) < 0.5, sample(4:7, G, replace = TRUE), Inf)
+df <- expand.grid(g = 1:G, t = 1:8)
+df$d <- d0[df$g] + (df$t >= switch_at[df$g])     # half the groups add 1 unit
+df$y <- rnorm(G)[df$g] + 0.2 * df$t + 0.5 * d0[df$g] * df$t + 1.5 * df$d +
+  rnorm(nrow(df))
+
+res <- did_multiplegt_dyn(df = df, outcome = "y", group = "g", time = "t",
+                          treatment = "d", effects = 3, placebo = 2,
+                          continuous = 1, graph_off = TRUE)
+summary(res)                                     # effects near the true 1.5
+```
+
+With `continuous`, the analytic variance can be liberal; the help recommends
+`bootstrap = <replications>` (slow: 50 replications took about 3 minutes here).
+
+### DIDHAD
+
+Use when all groups are untreated before a common date `F` and all receive a
+positive dose from `F` on. Groups with doses near zero ("quasi-untreated") stand
+in for the untreated counterfactual. The target is a weighted average of slopes
+(the effect per unit of dose).
+
+```r
+library(DIDHAD)
+
+set.seed(2)
+G <- 500; F <- 4
+dose <- runif(G)
+df <- expand.grid(g = 1:G, t = 1:6)
+df$d <- ifelse(df$t >= F, dose[df$g], 0)
+df$y <- rnorm(G)[df$g] + 0.3 * df$t + 2 * df$d + rnorm(nrow(df), sd = 0.5)
+
+res <- did_had(df = df, outcome = "y", group = "g", time = "t", treatment = "d",
+               effects = 3, placebo = 2, yatchew = TRUE, graph_off = TRUE)
+summary(res)
+```
+
+Read the quasi-untreated-group (QUG) test first: a small p-value rejects doses
+reaching zero, and the design fails. If the Yatchew test does not reject
+linearity, an OLS regression of the outcome change on the dose is unbiased for
+the same target. With several adoption dates, use `DIDmultiplegtDYN`.
+
+### DIDmultiplegt (dispatcher)
+
+```r
+library(polars)
+library(DIDmultiplegt)
+
+data("wagepan_mgt", package = "DIDmultiplegt")   # union membership and wages
+result <- did_multiplegt(mode = "dyn", df = wagepan_mgt, outcome = "lwage",
+                         group = "nr", time = "year", treatment = "union",
+                         effects = 5, placebo = 2, graph_off = TRUE)
+summary(result)
+result$plot
+```
+
+The older API (`did_multiplegt(df, Y, G, T, D, estimator = ...)`, `"stat"` mode,
+`data("wagepan")`, `plot(result)`) no longer exists in 2.0.0.
 
 ### Data Preparation for DCDH Estimators
-```r
-# Create binary 0/1 treatment indicator from timing variable
-df$treat <- ifelse(df$first_treat > 0 & df$time >= df$first_treat, 1, 0)
-df$treat[is.na(df$first_treat)] <- 0
 
-# For continuous treatment: use the treatment intensity directly
-# did_multiplegt handles non-binary D natively
+These commands take the observed treatment path. Build a binary indicator from
+adoption timing only when treatment really is binary and absorbing:
+
+```r
+data("mpdta", package = "did")
+mpdta$treat <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
+table(mpdta$treat)
 ```
+
+For non-binary or continuous treatments, pass the treatment intensity itself.
 
 ---
 
-## 2. Generalized Synthetic Control (`gsynth`)
+## 2. Counterfactual Estimators (fect) and gsynth
 
-Extends the synthetic control method to handle multiple treated units with interactive fixed effects (factor models). Useful when parallel trends is implausible but a low-dimensional factor structure captures the common trends.
+`fect` imputes untreated outcomes from a fixed-effects (`"fe"`), interactive
+fixed-effects (`"ife"`), or matrix-completion (`"mc"`) model fitted to untreated
+observations. Unlike `gsynth`, it accepts treatments that switch off, and it
+reports placebo, carryover, and equivalence tests.
 
-### Installation
 ```r
-install.packages("gsynth", type = "source")
-# Development: devtools::install_github("xuyiqing/gsynth")
+library(fect)
+data(fect)   # simdata: 99 units switch treatment off at least once
+
+out <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
+            method = "fe", force = "two-way", se = TRUE, nboots = 200,
+            parallel = FALSE, seed = 123)
+out$est.avg                          # overall ATT
+head(out$est.att.off)                # effects after treatment switches off
+
+pl <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
+           method = "fe", force = "two-way", se = TRUE, nboots = 200,
+           parallel = FALSE, seed = 123,
+           placeboTest = TRUE, placebo.period = c(-2, 0))
+pl$est.placebo                       # significant here: try method = "ife"
 ```
 
-### Key Function
-```r
-gsynth(
-  formula,           # Y ~ D + X1 + X2
-  data,              # Panel data frame
-  index,             # c("unit", "time")
-  force = "two-way", # "none", "unit", "time", "two-way"
-  r = c(0, 5),       # Number of latent factors (or range for CV)
-  CV = TRUE,         # Cross-validation for factor selection
-  estimator = "ife", # "ife" (interactive FE) or "mc" (matrix completion)
-  se = TRUE,         # Standard errors
-  nboots = 500,      # Bootstrap replications
-  parallel = FALSE,  # Parallel computing
-  cores = NULL       # Number of cores
-)
-```
+`fect_sens()` adds HonestDiD-style bounds to a fit with `se = TRUE` and
+`placeboTest = TRUE`, but it needs the GitHub-only `HonestDiDFEct` package.
 
-### Complete Example
+### gsynth
+
+`gsynth()` calls `fect(method = "gsynth")`. It stops with "Gsynth can't be used
+when treatments have reversals." Its defaults are not those of `fect()`:
+
 ```r
 library(gsynth)
-
-data(gsynth)  # Built-in simulated dataset
-
-# Interactive fixed effects with cross-validated factor selection
-gsc_result <- gsynth(
-  formula = Y ~ D + X1 + X2,
-  data = simdata,
-  index = c("id", "time"),
-  force = "two-way",
-  r = c(0, 5),     # Test 0 to 5 factors
-  CV = TRUE,
-  se = TRUE,
-  nboots = 500,
-  seed = 42)
-
-print(gsc_result)
-plot(gsc_result)                  # Treatment effect over time
-plot(gsc_result, type = "ct")     # Counterfactual trajectories
-plot(gsc_result, type = "gap")    # Treatment effect gaps
+str(formals(gsynth)[c("force", "r", "CV", "estimator", "se", "nboots",
+                      "inference", "parallel", "min.T0")])
+# force = "unit", r = 0, CV = TRUE, estimator = "ife", se = FALSE,
+# nboots = 200, inference = NULL (parametric for IFE without EM),
+# parallel = TRUE, min.T0 = 5
 ```
 
-### Matrix Completion Alternative
 ```r
-# For settings where interactive FE is too restrictive
-gsc_mc <- gsynth(
-  formula = Y ~ D,
-  data = simdata,
-  index = c("id", "time"),
-  force = "two-way",
-  estimator = "mc",
-  lambda = seq(0.1, 2, 0.1),
-  CV = TRUE,
-  se = TRUE,
-  nboots = 500,
-  parallel = TRUE, cores = 4)
+library(gsynth)
+data(gsynth)   # simdata here has no treatment reversals
+
+gsc <- gsynth(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
+              force = "two-way", r = c(0, 5), CV = TRUE, se = TRUE,
+              inference = "parametric", nboots = 200, parallel = FALSE,
+              seed = 2139)
+gsc$est.avg                          # ATT with parametric-bootstrap SE
+gsc$r.cv                             # factors chosen by cross-validation
+plot(gsc, type = "counterfactual")
 ```
+
+For matrix completion, use `estimator = "mc"` (bootstrap inference) or
+`fect(method = "mc")`.
 
 ---
 
 ## 3. Synthetic Difference-in-Differences (`synthdid`)
 
-Combines synthetic control (unit weights) with DiD (time weights) for a doubly-robust estimator. Designed for block treatment: all treated units begin treatment simultaneously.
+Combines synthetic-control unit weights with DiD time weights. Designed for
+block adoption: all treated units start treatment at the same time. GitHub-only:
+`remotes::install_github("synth-inference/synthdid")`.
 
-### Installation
-```r
-# install.packages("devtools")
-devtools::install_github("synth-inference/synthdid")
-```
-
-### Key Functions
-```r
-# Data preparation
-panel.matrices(data, unit, time, outcome, treatment)
-# Returns: list with Y (outcome matrix), N0 (n control units), T0 (n pre-periods)
-
-# Estimation
-synthdid_estimate(Y, N0, T0)
-
-# Standard errors
-vcov(estimate, method = c("placebo", "bootstrap", "jackknife"))
-```
-
-### Complete Example
 ```r
 library(synthdid)
 
-# California Proposition 99 (cigarette tax)
-data("california_prop99")
-
-# Prepare data matrices
+data("california_prop99")                  # one treated state
 setup <- panel.matrices(california_prop99)
-
-# Estimate treatment effect
 tau_hat <- synthdid_estimate(setup$Y, setup$N0, setup$T0)
 
-# Standard errors
+set.seed(12345)
 se <- sqrt(vcov(tau_hat, method = "placebo"))
-
-cat(sprintf("SDID estimate: %.2f (SE: %.2f)\n", tau_hat, se))
-cat(sprintf("95%% CI: (%.2f, %.2f)\n",
-            tau_hat - 1.96 * se, tau_hat + 1.96 * se))
-
-# Visualization
+sprintf("SDID estimate: %.2f (placebo SE %.2f)", tau_hat, se)
+sqrt(vcov(tau_hat, method = "jackknife"))  # NA: needs two or more treated units
 plot(tau_hat)
 ```
 
-### Custom Data
-```r
-# Prepare your own panel data
-# Requires: unit, time, outcome, treatment columns
-setup <- panel.matrices(
-  my_data,
-  unit = "state",
-  time = "year",
-  outcome = "packs_per_capita",
-  treatment = "policy_indicator")
-
-tau <- synthdid_estimate(setup$Y, setup$N0, setup$T0)
-se <- sqrt(vcov(tau, method = "bootstrap"))
-```
+With one treated unit, `"bootstrap"` and `"jackknife"` return `NA`; only the
+placebo variance works, and it assumes homoskedastic errors across units. With
+several treated units, compare placebo and jackknife standard errors.
 
 ---
 
 ## 4. Extended TWFE (`etwfe`)
 
-Implements Wooldridge's (2021) extended TWFE approach, which correctly handles heterogeneous treatment effects by including cohort-time interactions. Provides a simple interface that feels like standard TWFE but produces heterogeneity-robust estimates.
+Wooldridge's extended TWFE: a saturated cohort-by-period regression estimated
+with `fixest`, followed by `emfx()` aggregation. Use it only for absorbing
+treatment; it is not a reversible-treatment method.
 
-### Installation
-```r
-install.packages("etwfe")
-# Development: install.packages("etwfe", repos = "https://grantmcdermott.r-universe.dev")
-```
-
-### Key Functions
-```r
-# Estimation
-etwfe(fml, tvar, gvar, data, vcov = NULL)
-# fml: outcome ~ controls (not treatment -- handled automatically)
-# tvar: time variable (unquoted)
-# gvar: first treatment period (unquoted); Inf for never-treated
-
-# Extract marginal effects
-emfx(object, type = c("simple", "event", "group", "calendar"))
-```
-
-### Complete Example
 ```r
 library(etwfe)
-library(ggplot2)
 
-data("mpdta", package = "did")
+data("mpdta", package = "did")    # never-treated: first.treat = 0 (Inf also works)
 
-# Estimate extended TWFE
-mod <- etwfe(
-  fml = lemp ~ lpop,
-  tvar = year,
-  gvar = first.treat,
-  data = mpdta,
-  vcov = ~countyreal)
-
-# Overall ATT
-simple_att <- emfx(mod, type = "simple")
-print(simple_att)
-
-# Event study
-event_eff <- emfx(mod, type = "event")
-print(event_eff)
-
-# Plot event study
-ggplot(event_eff, aes(x = event, y = estimate)) +
-  geom_pointrange(aes(ymin = conf.low, ymax = conf.high)) +
-  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
-  labs(title = "Extended TWFE Event Study",
-       x = "Years Since Treatment", y = "Effect") +
-  theme_minimal()
-
-# Group-specific effects
-group_eff <- emfx(mod, type = "group")
-print(group_eff)
+mod <- etwfe(fml = lemp ~ lpop, tvar = year, gvar = first.treat, data = mpdta,
+             cgroup = "never",    # needed for pre-treatment leads
+             vcov = ~countyreal)
+emfx(mod, type = "simple")         # overall ATT
+event <- emfx(mod, type = "event") # e = -4 ... 3; -1 is the reference
+event
+plot(event)
 ```
 
-### Data Preparation
+With the default `cgroup = "notyet"`, `emfx(type = "event")` returns only
+post-treatment event times (0-3 here), so there are no leads to check.
+Never-treated units coded `NA` make `etwfe()` fail.
+
+---
+
+## 5. Continuous Dose with Staggered Adoption (`contdid`)
+
+For units that start untreated and, at adoption, receive a dose that stays fixed,
+with never-treated or not-yet-treated comparison units. Targets: `ATT(d)`
+(`target_parameter = "level"`) or `ACRT(d)` (`"slope"`). Use version 0.1.3 or
+later; earlier versions had wrong standard errors and ignored several arguments.
+
 ```r
-# etwfe expects Inf for never-treated
-df$first_treat[df$first_treat == 0 | is.na(df$first_treat)] <- Inf
+library(contdid)
+
+set.seed(1234)
+df <- simulate_contdid_data(n = 1000, num_time_periods = 4, num_groups = 4,
+                            dose_linear_effect = 0, dose_quadratic_effect = 0)
+
+dose_res <- cont_did(
+  yname = "Y", tname = "time_period", idname = "id", dname = "D", gname = "G",
+  data = df, target_parameter = "slope", aggregation = "dose",
+  control_group = "notyettreated", degree = 3, num_knots = 1,
+  biters = 100, cband = TRUE
+)
+summary(dose_res)
+ggcont_did(dose_res, type = "acrt")
+```
+
+Version 0.1.3 does not support covariates, unbalanced panels, or discrete doses.
+Its formals default to `control_group = "notyettreated"` and `cband = FALSE`,
+whatever the argument descriptions say; pass both explicitly.
+
+---
+
+## 6. Triple Differences (`triplediff`)
+
+For a treatment enabled at the group level (for example, by state) that only an
+eligible partition can take up. `ddd()` estimates doubly robust group-time DDD
+effects, with two periods or staggered enabling dates.
+
+```r
+library(triplediff)
+
+set.seed(1234)
+dat <- gen_dgp_mult_periods(size = 1000, dgp_type = 1)[["data"]]
+
+out <- ddd(yname = "y", tname = "time", idname = "id", gname = "state",
+           pname = "partition", xformla = ~ cov1 + cov2 + cov3 + cov4,
+           data = dat, control_group = "nevertreated", base_period = "universal",
+           cluster = "cluster")
+summary(agg_ddd(out, type = "eventstudy", cluster = "cluster"))
+summary(agg_ddd(out, type = "simple", cluster = "cluster"))
+```
+
+Code never-enabled groups as 0 or `Inf` (`NA` drops them). Pass `cluster` to
+`ddd()` itself: `agg_ddd()` cannot add clustering afterwards and falls back to
+i.i.d. standard errors with a warning.
+
+---
+
+## 7. Yatchew Linearity Test (`YatchewTest`)
+
+Tests whether the conditional mean of an outcome is linear (or a polynomial of
+order `order`) in a treatment dose. Use it as a functional-form diagnostic, not
+an identification test. `DIDHAD::did_had(yatchew = TRUE)` runs it for each effect.
+
+```r
+library(YatchewTest)
+
+set.seed(123)
+n <- 1000
+x <- rnorm(n)
+y <- 2 + 0.5 * x + 0.3 * x^2 + rnorm(n)      # true relationship is quadratic
+test_data <- data.frame(x = x, y = y)
+
+result <- yatchew_test(data = test_data, Y = "y", D = "x", het_robust = TRUE)
+print(result)
+p_value <- result$results[, "p-value"]       # result$p_value does not exist
+
+if (p_value < 0.05) {
+  cat("Reject linearity: consider a nonlinear specification.\n")
+  quad <- yatchew_test(data = test_data, Y = "y", D = "x",
+                       het_robust = TRUE, order = 2)
+  print(quad$results[, "p-value"])           # quadratic is not rejected
+} else {
+  cat("Linearity is not rejected.\n")
+}
 ```
 
 ---
 
-## 5. Yatchew Linearity Test (`YatchewTest`)
+## Other Packages
 
-Tests whether the relationship between treatment intensity and outcome is linear. Useful for validating functional form assumptions in DiD designs with continuous or multi-valued treatments.
+Not part of the documented package set; consider them when a design needs them.
 
-### Installation
-```r
-install.packages("YatchewTest")
-```
+**P2 candidates** (add a doc set only after a real workflow needs one):
 
-### Key Function
-```r
-yatchew_test(
-  data,              # Data frame
-  Y,                 # Outcome variable name
-  D,                 # Treatment variable name(s)
-  het_robust = FALSE, # Heteroskedasticity-robust test
-  path_plot = FALSE,  # Show relationship graphically
-  order = 1          # Polynomial order to test (1 = linear)
-)
-```
+- `eventstudyr` (CRAN): linear panel event studies with sup-t bands and the
+  least-wiggly path through the Wald region (Freyaldenhoven et al.).
+- `qte` 2.x (CRAN): quantile and distributional treatment effects, including
+  DiD-based identification with staggered adoption.
+- `PanelMatch` (CRAN): matching on treatment histories in time-series
+  cross-sectional data, allowing treatment to switch on and off.
 
-### Complete Example
-```r
-library(YatchewTest)
+**Mention only:**
 
-# Test linearity of treatment-outcome relationship
-set.seed(123)
-n <- 1000
-x <- rnorm(n)
-y <- 2 + 0.5 * x + 0.3 * x^2 + rnorm(n)  # True relationship is quadratic
-test_data <- data.frame(x = x, y = y)
+- `ptetools` (CRAN): building blocks for group-time estimators; `contdid` runs on it.
+- `fastdid` (CRAN): fast Callaway-Sant'Anna estimators for large panels, with
+  time-varying covariates and multiple events.
+- `EquiTrends` (CRAN): equivalence tests for pre-trends.
+- `twfeweights` (GitHub-only): TWFE weight decompositions.
+- `cdid` (CRAN): chained DiD for panels with missing outcomes, with `did`'s
+  `att_gt()`/`aggte()` interface.
+- `augsynth` (GitHub-only): augmented synthetic control, including staggered adoption.
+- `didhetero` (GitHub-only): group-time ATTs as functions of a continuous covariate.
+- `badcontrols` (CRAN): DiD with time-varying covariates affected by treatment.
+- `coresynth` and `scpi` (CRAN): synthetic-control toolkits; `scpi` adds
+  prediction intervals.
+- LP-DiD (local-projections DiD): a `fixest::feols()` recipe on long
+  differences; no package is needed.
 
-result <- yatchew_test(
-  data = test_data, Y = "y", D = "x",
-  het_robust = TRUE)
-print(result)
-
-if (result$p_value < 0.05) {
-  cat("Reject linearity: consider nonlinear specification.\n")
-  # Possible next steps: polynomial terms or splines
-  fit_quad <- lm(y ~ x + I(x^2), data = test_data)
-  summary(fit_quad)
-} else {
-  cat("Linearity assumption appears reasonable.\n")
-}
-```
-
-### Policy Application
-```r
-# Test if policy effect is linear in treatment intensity
-policy_test <- yatchew_test(
-  data = policy_data,
-  Y = "outcome",
-  D = "policy_intensity",
-  het_robust = TRUE,
-  path_plot = TRUE)
-
-# If linearity holds: simple dose-response
-# If rejected: consider flexible specifications or bin treatment
-```
+**Skip:** R `DoubleML` (no DiD estimators), `DIDmultiplegtSTAT` (R port stale,
+not on CRAN), and the `csdid`/`jwdid` ports (use `did` and `etwfe`).
 
 ---
 
@@ -404,10 +409,13 @@ policy_test <- yatchew_test(
 
 | Scenario | Recommended Method |
 |----------|--------------------|
-| Treatment can switch on/off (reversible) | DIDmultiplegt / DIDmultiplegtDYN |
-| Continuous or multi-valued treatment | DIDmultiplegt + YatchewTest for linearity |
-| Multiple treated units, factor structure | gsynth |
-| All treated units start treatment at same time | synthdid |
-| Want TWFE-like syntax but robust | etwfe |
-| Need to test dose-response linearity | YatchewTest |
-| Staggered binary absorbing treatment | Use core estimators (see `did-step-3-estimation.md`) |
+| Binary treatment switches on and off | `DIDmultiplegtDYN`, or `fect` for imputation with placebo and carryover tests (not `gsynth` or `etwfe`) |
+| Non-binary treatment that changes over time | `DIDmultiplegtDYN` (`continuous =` if every group starts at a different dose) |
+| Fixed continuous dose adopted at staggered dates, with untreated units | `contdid` |
+| One adoption date and no untreated units | `DIDHAD` (with `yatchew = TRUE`) |
+| Group-level policy that only an eligible subgroup can take up | `triplediff` |
+| Multiple treated units, factor structure, absorbing treatment | `fect` (`method = "ife"`) or `gsynth` |
+| All treated units start treatment at the same time | `synthdid` |
+| TWFE-like syntax with heterogeneity-robust estimates | `etwfe` (absorbing treatment; `cgroup = "never"` for leads) |
+| Is the dose-response linear? | `YatchewTest` |
+| Staggered binary absorbing treatment | Core estimators (see `did-step-3-estimation.md`) |

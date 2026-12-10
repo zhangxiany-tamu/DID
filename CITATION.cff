@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "did-analysis: An Agentic Workflow for Modern Difference-in-Differences in R"
+abstract: >-
+  A Claude Code skill, an R-backed MCP server (did-mcp), and a multi-agent
+  workflow that run the five-step Difference-in-Differences workflow of Roth,
+  Sant'Anna, Bilinski and Poe (2023) in R: treatment-structure profiling, TWFE
+  diagnostics, heterogeneity-robust estimation, pre-trend power analysis, and
+  HonestDiD sensitivity analysis.
+authors:
+  - family-names: Zhang
+    given-names: Xianyang
+    affiliation: Texas A&M University
+version: 2.1.0
+license: MIT
+repository-code: "https://github.com/zhangxiany-tamu/DID"
+url: "https://github.com/zhangxiany-tamu/DID"
+keywords:
+  - difference-in-differences
+  - event study
+  - staggered adoption
+  - causal inference
+  - econometrics
+  - R
+  - Claude Code
+  - Model Context Protocol

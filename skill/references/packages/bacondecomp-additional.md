@@ -1,6 +1,6 @@
 # bacondecomp: Additional Practical Notes (Repo-Derived)
 
-This addendum provides repository-level context not repeated in `bacondecomp.md`.
+This addendum provides repository-level context not covered in the quick start.
 
 ## Repository Coverage
 

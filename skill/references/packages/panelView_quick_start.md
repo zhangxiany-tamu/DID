@@ -35,8 +35,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [panelView.md](panelView.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the reference manual for the version you
+plan to install on [CRAN](https://cran.r-project.org/package=panelView).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -52,19 +52,19 @@ library(did)
 
 data(mpdta)
 
-# Create binary treatment indicator from timing variable
-mpdta$treat <- ifelse(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat, 1, 0)
+# Indicator for "treated in this year". mpdta$treat is an ever-treated
+# flag, so build a new column instead of overwriting it.
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
 
-# 1. Treatment rollout heatmap (Item 1 of Sant'Anna's checklist)
-#    Shows which units are treated in which periods
-panelview(lemp ~ treat, data = mpdta,
+# 1. Treatment rollout heatmap (Step 1): which units are treated when
+panelview(lemp ~ D, data = mpdta,
           index = c("countyreal", "year"),
           type = "treat", by.timing = TRUE,
           main = "Treatment Rollout: Minimum Wage Policy")
 
-# 2. Outcome trajectories by treatment cohort (Item 3)
-#    Shows pre-treatment parallel trends visually
-panelview(lemp ~ treat, data = mpdta,
+# 2. Outcome trajectories by treatment status
+#    A visual check of pre-treatment trends, not a test
+panelview(lemp ~ D, data = mpdta,
           index = c("countyreal", "year"),
           type = "outcome",
           main = "Log Employment Trajectories by Treatment Status")
@@ -85,5 +85,5 @@ panelview(lemp ~ treat, data = mpdta,
 ## Reading Strategy
 
 - Start with `panelview(type = "treat")` to understand the treatment design.
-- Use installed help for current arguments; `panelView.md` preserves the historical snapshot.
+- Use installed help for current arguments.
 - Use repo vignettes for publication-ready plot customization.

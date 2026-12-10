@@ -11,14 +11,47 @@
 # deltatrue is supplied.
 # ============================================================================
 
+# The reference (omitted) event time recorded with the event-study handle is
+# the default; -1 only for handles without one. A different caller value is
+# honoured with a warning.
+resolve_reference_period <- function(es, requested, tool) {
+  if (identical(es$base_period, "varying")) {
+    stop(sprintf(
+      "%s: this event study comes from CS with base_period = \"varying\", whose pre-period coefficients are not measured against one common reference period. Re-run did_estimate with base_period = \"universal\" and extract the event study again.",
+      tool), call. = FALSE)
+  }
+  handle_ref <- if (is.null(es$reference_period)) NULL else as.integer(es$reference_period)
+  if (is.null(requested)) return(handle_ref %||% -1L)
+  requested <- as.integer(requested)
+  if (!is.null(handle_ref) && requested != handle_ref) {
+    warning(sprintf(
+      "%s: reference_period = %d differs from the event study's reference period (%d); using %d as requested.",
+      tool, requested, handle_ref, requested), call. = FALSE)
+  }
+  requested
+}
+
+# Warn when the retained event times have gaps other than the omitted reference.
+warn_if_noncontiguous <- function(tVec, reference_period, tool) {
+  tVec <- sort(as.integer(tVec))
+  if (length(tVec) < 2L) return(invisible(NULL))
+  expected <- setdiff(seq.int(min(tVec), max(tVec)), reference_period)
+  if (!identical(tVec, as.integer(expected))) {
+    warning(sprintf(
+      "%s: retained event times (%s) are not contiguous apart from the reference period %d; the smoothness / relative-magnitude restrictions assume consecutive periods.",
+      tool, paste(tVec, collapse = ", "), as.integer(reference_period)), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 run_power_analysis <- function(es, params) {
   if (!requireNamespace("pretrends", quietly = TRUE)) {
     stop("did_power_analysis requires the `pretrends` package. Run mcp/r/install_packages.R.",
          call. = FALSE)
   }
 
-  reference_period <- as.integer(params$reference_period %||% -1L)
-  alpha            <- as.numeric(params$alpha %||% 0.05)
+  reference_period <- resolve_reference_period(es, params$reference_period,
+                                               "did_power_analysis")
   target_powers    <- as.numeric(params$target_powers %||% c(0.5, 0.8))
 
   tVec    <- as.integer(es$tVec)
@@ -38,6 +71,7 @@ run_power_analysis <- function(es, params) {
   tVec <- tVec[ord]
   betahat <- betahat[ord]
   sigma <- sigma[ord, ord, drop = FALSE]
+  warn_if_noncontiguous(tVec, reference_period, "did_power_analysis")
 
   # Use real warning() calls — run_with_capture() in bridge.R collects them
   # into RpcResponse.warnings, which the TS tool surfaces as `warnings` in the
@@ -48,6 +82,10 @@ run_power_analysis <- function(es, params) {
       es$fallback_reason %||% "unknown"), call. = FALSE)
   }
 
+  # The hypothesized linear trend in pretrends is slope * (t - referencePeriod)
+  # (so it is zero at the reference period). `deltatrue` supplied by callers
+  # must follow the same definition, and referencePeriod is always passed
+  # explicitly (pretrends' default is 0, which shifts the trend).
   # NOTE: current pretrends::slope_for_power has signature
   #   slope_for_power(sigma, targetPower, tVec, referencePeriod, prePeriodIndices)
   # and does NOT accept `alpha` (contrary to some older docs). Don't pass it.
@@ -106,7 +144,6 @@ run_power_analysis <- function(es, params) {
     detectable_slopes = slopes,
     pretrends         = pretrends_result,
     reference_period  = reference_period,
-    alpha             = alpha,
     tVec              = as.integer(tVec)
   )
 }

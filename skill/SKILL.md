@@ -1,15 +1,23 @@
 ---
 name: did-analysis
 description: >
-  Guides practitioners through modern Difference-in-Differences (DiD) causal
-  inference analysis in R. Routes users through a 5-step workflow for treatment
-  structure assessment, TWFE diagnostics, heterogeneity-robust estimation,
-  pre-trend power analysis, and HonestDiD sensitivity analysis.
+  Modern difference-in-differences (DiD) analysis in R, following the 5-step
+  workflow of Roth et al. (2023): treatment-structure profiling, TWFE
+  diagnostics (Bacon decomposition, negative weights), heterogeneity-robust
+  estimators (Callaway–Sant'Anna, Sun–Abraham, BJS imputation, Gardner
+  two-stage, staggered), pre-trend power analysis, and HonestDiD sensitivity
+  analysis. Use when the user asks about DiD or diff-in-diff estimation, event
+  studies, staggered adoption or rollout, parallel trends or pre-trend tests,
+  TWFE bias, Goodman-Bacon decomposition, HonestDiD breakdown values, pre-trend
+  power, or the did, fixest sunab, did2s, didimputation, staggered, pretrends,
+  or HonestDiD R packages. Also use it to route reversible, continuous-dose,
+  no-untreated-unit, triple-difference, or synthetic-control designs
+  (DIDmultiplegtDYN, fect, contdid, DIDHAD, triplediff, synthdid).
 metadata:
   author: Xianyang Zhang
-  version: 1.1.0
+  version: "2.1.0"
   category: statistics
-  tags: [causal-inference, difference-in-differences, econometrics, R]
+  tags: "causal-inference, difference-in-differences, econometrics, event-study, R"
 ---
 
 ## Contents
@@ -41,7 +49,7 @@ Load only what the user needs:
 2. **Step guides** (`references/did-step-{1-5}-*.md`): Load the current step's guide as the source of truth for execution details.
 3. **Advanced methods** (`references/did-advanced-methods.md`): Load when treatment is non-binary, reversible, continuous, or otherwise outside the core binary absorbing workflow.
 4. **Package guidance**: Use [the package index](references/package-index.md) to select a quick start. For version-specific arguments, read installed help with `Rscript scripts/package-doc.R PACKAGE TOPIC` from this skill directory; omit `TOPIC` to list available topics.
-5. **Historical package snapshots** (`references/packages/*.md`) and `*-additional.md`: Use for fallback reference and curated caveats. Their versions may differ from the analysis environment; see [package maintenance](PACKAGE_MAINTENANCE.md) for provenance checks.
+5. **Package notes** (`references/packages/*-additional.md`): Curated caveats and version notes beside each quick start. Copied package manuals were retired; see [package maintenance](PACKAGE_MAINTENANCE.md) for provenance checks.
 6. **Troubleshooting** (`references/did-troubleshooting.md`): Load when installs fail, estimators error, or post-estimation objects are malformed.
 
 Do not load the whole repo by default. Keep context small and step-specific.
@@ -57,7 +65,7 @@ Use this skill when the user needs help with:
 - Choosing among `did`, `fixest`, `did2s`, `didimputation`, or `staggered`
 - `pretrends` power analysis
 - `HonestDiD` sensitivity analysis
-- Routing non-binary, continuous, or reversible treatment designs to the right alternative method
+- Routing non-binary, continuous, reversible, no-untreated-unit, or triple-difference designs to the right alternative method
 
 Do not rely on this skill alone for:
 
@@ -81,17 +89,18 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 
 | Workflow step | Tool-aware path | Code-gen fallback |
 |---|---|---|
+| Runtime check | `did_ping` → R version, bridge PID, package provenance | `Rscript scripts/package-status.R` |
 | Load panel (csv or parquet) | `did_load_panel` → returns `panel_N` handle | `read.csv` / `arrow::read_parquet` |
 | Integrity checks | `did_check_panel` → structured report | Six `check_*` function bodies in step-1 guide |
 | Design profile | `did_profile_design` → returns `design_profile_N` handle | `profile_did_design()` in step-1 guide |
 | Never-treated recode | `did_recode_never_treated` → new `panel_M` | `recode_never_treated()` in step-1 guide |
 | Rollout plot | `did_plot_rollout` → `plot_N` handle (PNG path) | `panelView::panelview()` |
 | TWFE diagnostics (Step 2) | `did_diagnose_twfe` → `twfe_diagnostic_N` | `bacondecomp::bacon` + `TwoWayFEWeights::twowayfeweights` |
-| Estimate (Step 3) | `did_estimate` with estimator ∈ {cs, sa, bjs, did2s, staggered} → `estimate_N` | Per-package bodies in step-3 guide |
+| Estimate (Step 3) | `did_estimate` with estimator ∈ {cs, sa, bjs, did2s, staggered} → `estimate_N`; CS `base_period` defaults to `"universal"`; pass `seed` for reproducible bootstrap draws; covariates (`xformla_vars`) work for cs, sa, did2s, and bjs, and staggered rejects them | Per-package bodies in step-3 guide |
 | Compare estimators | `did_compare_estimators` → envelopes + wide table | Loop over estimators manually |
 | Extract event study | `did_extract_event_study` → `event_study_N` with `{betahat, sigma, tVec}`; pass `min_e` / `max_e` to trim long event windows before Step 4/5 | `HonestDiD:::sunab_beta_vcv` / `aggte(type="dynamic")` |
-| Power analysis (Step 4) | `did_power_analysis` → `power_result_N` | `pretrends::slope_for_power()` |
-| HonestDiD sensitivity (Step 5) | `did_honest_sensitivity` → `honest_result_N` | `createSensitivityResults_relativeMagnitudes()` |
+| Power analysis (Step 4) | `did_power_analysis` → `power_result_N` (no `alpha` argument) | `pretrends::slope_for_power()` |
+| HonestDiD sensitivity (Step 5) | `did_honest_sensitivity` → `honest_result_N`; `target` defaults to `"post_average"` (`"first_post"` or a custom `l_vec` also work); `breakdown_M` is the largest tested M whose robust CI excludes zero, read with `breakdown_censored` and `significant_original` | `createSensitivityResults_relativeMagnitudes()` |
 | DRDID (covariate DiD) | `did_drdid` → `estimate_N` | `DRDID::drdid()` |
 | Event-study / sensitivity plot | `did_plot` (auto-picks kind from source handle) | `ggdid`, `iplot`, `createSensitivityPlot_relativeMagnitudes` |
 | Narrative summary | `did_report` → markdown across every handle in the session | Manual write-up |
@@ -101,7 +110,7 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 
 1. **Don't emit R code blocks for steps a tool covers.** Call the tool and paraphrase the JSON response in prose.
 2. **Reuse handles across calls.** Once `did_load_panel` returns `panel_1`, every later call references `panel_id="panel_1"` instead of re-loading.
-3. **Trust the standardized envelope.** `did_estimate` / `did_compare_estimators` return a consistent `{overall, event_study, metadata, handle}` shape; interpret that rather than parsing raw R objects.
+3. **Trust the standardized envelope.** `did_estimate` / `did_compare_estimators` return a consistent `{overall, event_study, metadata, handle}` shape; interpret that rather than parsing raw R objects. For `bjs` and `did2s`, `overall` is the package's static ATT, not an average of event-study horizons.
 4. **Always read the `warnings` array on every tool response.** Diagonal-fallback sigma, skipped sub-computations, T/cohort < 3, non-PSD VCOV, and other caveats surface there; propagate them to the user's reading of the result.
 5. **Fall back to code-gen for capabilities the MCP doesn't expose yet.** Not every step guide code block has a tool — e.g., CS compositional diagnostics, wild-cluster bootstrap, and the advanced methods for reversible/continuous treatment. When you need something outside the table above, generate R code from the step guide.
 6. **Prefer `did_extract_event_study` before Step 4 / Step 5.** Both `did_power_analysis` and `did_honest_sensitivity` consume the canonical `event_study` handle; feeding them raw estimate handles is an error. For `did2s`, extraction retains the full covariance matrix aligned by coefficient names; do not reconstruct it from standard errors alone.
@@ -141,11 +150,12 @@ Fast routing tree:
 Is treatment staggered across units?
 ├─ NO
 │  ├─ Canonical 2x2 or single adoption date -> standard DiD is acceptable.
-│  └─ Block treatment for one treated aggregate -> consider synthdid / gsynth.
+│  ├─ Every unit treated with varying doses -> DIDHAD (advanced methods).
+│  └─ Block treatment for one treated aggregate -> consider synthdid / fect.
 └─ YES
    ├─ Binary and absorbing?
    │  ├─ YES -> Run the core 5-step workflow.
-   │  └─ NO  -> Route to DIDmultiplegt / DIDmultiplegtDYN and advanced methods.
+   │  └─ NO  -> Advanced methods: DIDmultiplegtDYN, fect, contdid.
    └─ Unsure -> Step 1 first. Never pick an estimator before profiling the design.
 ```
 
@@ -196,7 +206,7 @@ Core estimator menu:
 | `fixest` | `feols()` + `sunab()` | Fast event studies and plotting |
 | `did2s` | `did2s()` | Fast two-stage fallback or comparison |
 | `didimputation` | `did_imputation()` | Imputation logic and efficiency |
-| `staggered` | `staggered()` | Random-timing and replication-style checks |
+| `staggered` | `staggered()` | Random-timing and replication-style checks (CRAN archival risk: fixes due 2027-01-09) |
 
 Expected output:
 
@@ -223,8 +233,8 @@ Default toolchain:
 
 Expected output:
 
-- Detectable trend at 50% or 80% power
-- Bias relative to `|ATT|` assessment: excellent, good, moderate, or poor power
+- Detectable linear-trend slope at 50% or 80% power
+- How large that detectable trend is relative to `|ATT|`, as a power rating: excellent, good, moderate, or poor
 
 ### Step 5: Sensitivity Analysis and Inference
 
@@ -240,16 +250,18 @@ Purpose:
 
 Expected output:
 
-- HonestDiD intervals or breakdown-`M` interpretation
+- HonestDiD intervals or breakdown-`M` interpretation, naming the target (the post-period average by default)
 - A final evidence assessment, not just a plot
 
 ## High-Level Routing Rules
 
 - **Binary absorbing staggered treatment**: stay on the core workflow and default to `did`, `fixest`, `did2s`, `didimputation`, and `staggered`.
 - **Canonical 2x2 DiD**: standard DiD is acceptable; TWFE pathology diagnostics are usually not the bottleneck.
-- **Non-binary, continuous, or reversible treatment**: route to `references/did-advanced-methods.md` and prioritize `DIDmultiplegt` or `DIDmultiplegtDYN`.
-- **Block treatment with simultaneous adoption**: consider `synthdid` or `gsynth`.
-- **Extended regression framing**: `etwfe` is an option, but treat it as a caveated method rather than the default.
+- **Non-binary, continuous, or reversible treatment**: route to `references/did-advanced-methods.md`. Call `DIDmultiplegtDYN` directly (`DIDmultiplegt` is only a dispatcher), using `continuous =` when every group starts at a different dose; use `fect` for reversible binary treatment and `contdid` for a fixed dose adopted at staggered dates.
+- **No unit stays untreated**: one adoption date with doses near zero for some units routes to `DIDHAD`.
+- **Group-level policy that only an eligible subgroup can take up**: triple differences with `triplediff`.
+- **Block treatment with simultaneous adoption**: consider `synthdid` or `fect`; `gsynth` wraps `fect` and refuses reversible treatment.
+- **Extended regression framing**: `etwfe` is an option for absorbing treatment only, but treat it as a caveated method rather than the default.
 - **Functional form testing**: `YatchewTest` is niche and should not drive the core workflow.
 - **Multilevel treatment structure**: if treatment varies at the state level but outcomes are measured at the county level, Step 1 must confirm how treatment timing is propagated and Step 3 must revisit clustering and interpretation.
 
@@ -269,7 +281,7 @@ Expected output:
 
 - **Canonical 2x2 DiD**: standard DiD is usually acceptable; focus on design credibility, covariates, and inference.
 - **Staggered adoption**: Step 2 diagnostics are mandatory and robust estimators should drive the final answer.
-- **Complex non-binary or reversible treatment**: route to the DCDH family; do not present the core staggered binary estimators as defaults.
+- **Complex non-binary or reversible treatment**: route to `DIDmultiplegtDYN`, `fect`, `contdid`, or `DIDHAD`; do not present the core staggered binary estimators as defaults.
 
 ### By Sample Size
 
@@ -295,11 +307,11 @@ Expected output:
 
 | Estimator family | Never-treated coding | Main gotcha |
 |---|---|---|
-| `did` | `0` | `gname` cannot stay `NA` |
+| `did` | `0` | `gname` cannot stay `NA`; with an unbalanced panel it drops every unit missing a period unless `allow_unbalanced_panel = TRUE`, which keeps them but uses noisier repeated cross-section estimators |
 | `fixest::sunab()` | `Inf` | `NA` cohorts are silently dropped |
-| `didimputation` | `0` | Normalize known never-treated values before fitting; balanced-panel assumptions matter |
+| `didimputation` | `0` | Normalize known never-treated values before fitting; an unbalanced panel is fine |
 | `staggered` | `Inf` | Event-time setup must align with not-yet-treated logic |
-| `DIDmultiplegt` / `DIDmultiplegtDYN` | explicit treatment variable | Build the treatment variable from timing only if treatment is actually binary |
+| `DIDmultiplegtDYN` | explicit treatment variable | Build the treatment variable from timing only if treatment is actually binary |
 
 When in doubt, open the relevant step guide first and the package quick start second.
 

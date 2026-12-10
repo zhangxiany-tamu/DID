@@ -1,12 +1,11 @@
 {
-  "_comment": "Example Claude Code MCP server entry for did-mcp. Copy the 'did-mcp' block into the 'mcpServers' object of your ~/.claude/settings.json (or .claude/settings.json inside a project). Replace the absolute paths to point at YOUR checkout of this repo and YOUR Node/Rscript binaries. Run `which node` and `which Rscript` to find them.",
+  "_comment": "did-mcp in the standard mcpServers format. Claude Code users: run `claude mcp add did-mcp --scope user -e R_PATH=/absolute/path/to/Rscript -- node /absolute/path/to/DID/mcp/dist/index.js` instead (it writes ~/.claude.json), or save this file as .mcp.json in a project root to share the server with that project. Claude Code does not read MCP servers from ~/.claude/settings.json. Other MCP clients take the same block in their own config file. Replace both paths (run `which Rscript`); use the absolute path from `which node` if the client cannot find node.",
   "mcpServers": {
     "did-mcp": {
-      "command": "/Users/YOU/.nvm/versions/node/v22.18.0/bin/node",
-      "args": ["/Users/YOU/path/to/DID/mcp/dist/index.js"],
+      "command": "node",
+      "args": ["/absolute/path/to/DID/mcp/dist/index.js"],
       "env": {
-        "R_PATH": "/opt/homebrew/bin/Rscript",
-        "PATH": "/opt/homebrew/bin:/usr/local/bin:/Users/YOU/.nvm/versions/node/v22.18.0/bin:/usr/bin:/bin"
+        "R_PATH": "/absolute/path/to/Rscript"
       }
     }
   }

@@ -42,10 +42,6 @@ export class NdjsonCodec {
     }
   }
 
-  hasPartialData(): boolean {
-    return this.buffer.trim().length > 0;
-  }
-
   reset(): void {
     this.buffer = "";
   }

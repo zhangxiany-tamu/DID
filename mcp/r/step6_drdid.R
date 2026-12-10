@@ -171,8 +171,8 @@ dispatch_drdid <- function(id, params) {
           id        = handle_id,
           type      = "estimate",
           rClass    = result$rClass,
-          summary   = sprintf("estimate (drdid) on panel=%s: ATT=%.4f",
-                              panel_id, result$std$overall$att %||% NA_real_),
+          summary   = sprintf("estimate (drdid) on panel=%s: ATT=%s",
+                              panel_id, format(result$std$overall$att %||% NA_real_, digits = 4)),
           sizeBytes = object_size(result$r_object)
         )
       )

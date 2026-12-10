@@ -6,84 +6,31 @@
 // → Step 3 estimates → Step 4 power → Step 5 sensitivity). Writes the .md
 // to disk and registers a `report` handle whose schema carries the path.
 
-import type { WorkerPool } from "../engine/workerPool.js";
-import {
-  listHandles,
-  registerHandle,
-  reserveHandleId,
-  type SessionStore,
-} from "../engine/session.js";
-import {
-  type DidToolResult,
-  successResult,
-  errorResult,
-} from "../types.js";
+import { z } from "zod";
+import { listHandles, reserveHandleId } from "../engine/session.js";
+import { runRTool } from "./common.js";
+import { ADDITIVE, defineTool } from "./registry.js";
 
-export const DID_REPORT_SCHEMA = {
-  type: "object" as const,
-  properties: {
-    include_ids: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "Optional subset of handle ids to include. Default: every handle currently in the session store.",
-    },
-  },
-  required: [],
-};
-
-export type DidReportInput = {
-  include_ids?: string[];
-};
-
-export async function executeDidReport(
-  input: DidReportInput,
-  workerPool: WorkerPool,
-  sessionStore: SessionStore,
-): Promise<DidToolResult> {
-  try {
-    const reportHandleId = reserveHandleId(sessionStore, "report");
-
-    // Pass the TS-side handle type map to R so the renderer picks the
-    // canonical kind (panel / design_profile / estimate / …) without having
-    // to guess from R class inspection. Object-store-only handles (created
-    // outside a did_* tool) still work via the R-side fallback.
-    const handleTypes: Record<string, string> = {};
-    for (const h of listHandles(sessionStore)) {
-      handleTypes[h.id] = h.type;
-    }
-
-    const params: Record<string, unknown> = {
-      handle_id: reportHandleId,
+export const didReportTool = defineTool({
+  name: "did_report",
+  description:
+    "Generate a markdown narrative report covering every step present in the current session: panel + design profile (Step 1), TWFE diagnostics (Step 2), estimates and event studies (Step 3), power analysis (Step 4), and HonestDiD sensitivity (Step 5). Writes the .md to disk; registers a `report` handle whose schema carries the file path.",
+  inputSchema: z.strictObject({
+    include_ids: z
+      .array(z.string().min(1))
+      .optional()
+      .describe("Optional subset of handle ids to include. Default: every handle currently in the session store."),
+  }),
+  annotations: ADDITIVE,
+  handler: async (input, ctx) => {
+    // The TS-side handle type map lets the R renderer pick the canonical kind
+    // (panel / design_profile / estimate / ...) without guessing from R class.
+    const handleTypes = Object.fromEntries(listHandles(ctx.store).map((h) => [h.id, h.type]));
+    const includeIds = input.include_ids?.length ? { include_ids: input.include_ids } : {};
+    return runRTool(ctx, "report", {
+      handle_id: reserveHandleId(ctx.store, "report"),
       handle_types: handleTypes,
-    };
-    if (input.include_ids && input.include_ids.length > 0) {
-      params.include_ids = input.include_ids;
-    }
-
-    const response = await workerPool.call("report", params);
-
-    if (response.error) {
-      return errorResult(response.error.message, {
-        code: response.error.code,
-        suggestion: response.error.suggestion,
-        traceback: response.error.traceback,
-      });
-    }
-
-    const workerId = workerPool.activeWorkerId ?? "unknown";
-    if (response.objectsCreated) {
-      for (const created of response.objectsCreated) {
-        registerHandle(sessionStore, created, workerId, "did_report");
-      }
-    }
-
-    return successResult({
-      ...(response.result as object),
-      warnings: response.warnings ?? [],
-      stdout: response.stdout ?? [],
+      ...includeIds,
     });
-  } catch (e) {
-    return errorResult(`did_report failed: ${(e as Error).message}`);
-  }
-}
+  },
+});

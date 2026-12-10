@@ -6,9 +6,9 @@
 # did-mcp — Step 1: did_check_panel
 # ============================================================================
 # Runs the six panel integrity checks from the skill doc and returns a single
-# structured report. The six check_*() function bodies below are byte-aligned
-# copies of skill/references/did-step-1-treatment-structure.md:282-436. Do not
-# edit them semantically; re-sync both sides if the skill version changes.
+# structured report. The six check_*() functions below are byte-aligned copies
+# of the ones in skill/references/did-step-1-treatment-structure.md; change
+# both together (scripts/step1-mirror.test.mjs checks that they match).
 # ============================================================================
 
 # ## Checks
@@ -61,7 +61,10 @@ check_panel_balance <- function(data, id_var, time_var) {
   if (partially_observed > 0) {
     min_obs <- min(obs_per_unit)
     cat(sprintf("Min observations per unit: %d (of %d periods)\n", min_obs, n_periods))
-    cat("Note: BJS (didimputation) requires a balanced panel.\n")
+    cat("Note: did::att_gt drops these units (allow_unbalanced_panel = TRUE keeps\n")
+    cat("      them but uses noisier repeated cross-section estimators), and so does\n")
+    cat("      staggered (with a warning); bacon() needs a balanced panel; fixest,\n")
+    cat("      didimputation and did2s use the available observations.\n")
   }
 
   invisible(list(
@@ -81,16 +84,19 @@ check_sentinel_values <- function(data, id_var, time_var, treat_timing_var) {
   # Get unique gname values (excluding NA, 0, Inf)
   g_vals <- unique(g[!is.na(g) & g != 0 & !is.infinite(g)])
 
-  # Flag values outside the sample time range
-  out_of_range <- g_vals[g_vals < time_range[1] | g_vals > time_range[2]]
+  # Only first-treatment periods AFTER the last sample period can be
+  # never-treated sentinels (e.g. 9999). Values before the first period are
+  # always-treated units, reported by check_already_treated(); they must be
+  # dropped, never recoded as never-treated.
+  out_of_range <- g_vals[g_vals > time_range[2]]
 
   if (length(out_of_range) > 0) {
     warning(sprintf(
-      "Possible sentinel values in '%s': %s\n  Sample time range: [%s, %s]\n  These may be never-treated units coded with an out-of-range value.\n  Recode to 0/NA/Inf before estimation.",
+      "Possible sentinel values in '%s': %s\n  Sample time range: [%s, %s]\n  These may be never-treated units coded with an out-of-range value (first treatment after the last sample period).\n  If they are never-treated, recode them with recode_never_treated() (0 for did/didimputation, Inf for sunab/staggered).",
       treat_timing_var, paste(out_of_range, collapse = ", "),
       time_range[1], time_range[2]))
   } else {
-    cat("OK: All treatment timing values are within the sample time range.\n")
+    cat("OK: No treatment timing values lie after the last sample period.\n")
   }
   invisible(out_of_range)
 }
@@ -112,7 +118,7 @@ check_already_treated <- function(data, id_var, time_var, treat_timing_var) {
 
   if (length(already) > 0) {
     warning(sprintf(
-      "%d unit(s) treated at or before first period (%s): %s\n  These are 'always treated' in the sample. Options:\n  1. Reclassify as never-treated (gname = 0/NA/Inf) and exclude from treatment\n  2. Drop them entirely\n  Consequences if included: long noisy leads, collinearity, non-PSD VCOV.",
+      "%d unit(s) treated at or before first period (%s): %s\n  These are 'always treated' in the sample: they have no pre-treatment period, so no untreated outcome is observed for them.\n  Recommended: DROP them before estimation (did::att_gt drops them itself).\n  Do NOT recode them as never-treated (gname = 0/NA/Inf): that would put treated units in the control group and bias the estimates.\n  Consequences if kept: long noisy leads, collinearity, non-PSD VCOV.",
       length(already), min_time,
       paste(head(already, 5), collapse = ", ")))
   } else {
@@ -138,7 +144,7 @@ check_future_treatment <- function(data, id_var, time_var, treat_timing_var) {
 
   if (length(future) > 0) {
     warning(sprintf(
-      "%d unit(s) have treatment timing after the last observed period (%s).\n  These units are never observed as treated. Recode to never-treated\n  (gname = 0/NA/Inf) before estimation, or they create a phantom cohort.\n  Affected units (first 5): %s",
+      "%d unit(s) have treatment timing after the last observed period (%s).\n  These units are never observed as treated. Recode them to never-treated\n  with recode_never_treated() before estimation, or they create a phantom cohort.\n  Affected units (first 5): %s",
       length(future), max_time,
       paste(head(future, 5), collapse = ", ")))
   } else {
