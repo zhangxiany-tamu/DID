@@ -9,8 +9,13 @@
 # - [Command line and failure cases](#command-line-and-failure-cases)
 
 # ## Test harness
+# Rscript passes this file as --file=PATH with every space encoded as "~+~"
+# (e.g. ".../My Drive/..." -> ".../My~+~Drive/..."); decode before use so the
+# test runs by absolute path from any working directory.
 script_arg <- grep("^--file=", commandArgs(), value = TRUE)
-script_path <- normalizePath(sub("^--file=", "", script_arg[[1L]]))
+if (length(script_arg) == 0L) stop("run this file with Rscript: Rscript skill/scripts/tests/package-doc.test.R")
+script_path <- normalizePath(gsub("~+~", " ", sub("^--file=", "", script_arg[[1L]]), fixed = TRUE),
+                             mustWork = TRUE)
 helper <- file.path(dirname(dirname(script_path)), "package-doc.R")
 stopifnot(length(capture.output(source(helper))) == 0L)
 

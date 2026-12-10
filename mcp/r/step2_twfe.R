@@ -30,13 +30,53 @@
 # ============================================================================
 
 # ## Severity classification
-classify_severity <- function(pct) {
+# Bacon forbidden-comparison share (% of the TWFE estimate's weight).
+BACON_PCT_BANDS <- c(MILD = 10, MODERATE = 25, SEVERE = 50)
+
+# TwoWayFEWeights measures. The negative weights sum to -|s-| and the positive
+# ones to 1 + |s-| (all weights sum to 1), so the old share |s-|/(s+ + |s-|)
+# stays below 50% by construction and could never reach SEVERE. We therefore
+# band three quantities that can span their whole range:
+#  * |s-|: TWFE = (1 + |s-|) * (positive-weighted mean effect) - |s-| *
+#    (negative-weighted mean effect). The bands are heuristics: 1% of mass is
+#    negligible, 5% means effects in negative cells count 5 percent points
+#    against the estimate, 15% means TWFE can flip sign if those cells'
+#    effects are ~7x larger than the rest.
+#  * share of treated cells with a negative weight (%), banded like Bacon.
+#  * sigma_fe/|beta| (de Chaisemartin-D'Haultfoeuille sensitivity): the
+#    smallest effect heterogeneity (sd) compatible with beta having the wrong
+#    sign, relative to |beta|. Small ratio = fragile; < 1 means heterogeneity
+#    smaller than beta itself suffices to flip the sign.
+NEG_WEIGHT_SUM_BANDS <- c(MILD = 0.01, MODERATE = 0.05, SEVERE = 0.15)
+NEG_CELL_SHARE_BANDS <- c(MILD = 10, MODERATE = 25, SEVERE = 50)
+SENSITIVITY_RATIO_BANDS <- c(SEVERE = 0.5, MODERATE = 1, MILD = 2)  # below = band
+
+classify_severity <- function(pct, bands = BACON_PCT_BANDS) {
   if (!is.finite(pct)) return("UNKNOWN")
-  if (pct > 50) return("SEVERE")
-  if (pct > 25) return("MODERATE")
-  if (pct > 10) return("MILD")
+  if (pct > bands[["SEVERE"]]) return("SEVERE")
+  if (pct > bands[["MODERATE"]]) return("MODERATE")
+  if (pct > bands[["MILD"]]) return("MILD")
   "MINIMAL"
 }
+
+# Lower ratio = worse, so bands are upper limits.
+classify_sensitivity_ratio <- function(ratio) {
+  if (!is.finite(ratio)) return("UNKNOWN")
+  if (ratio < SENSITIVITY_RATIO_BANDS[["SEVERE"]]) return("SEVERE")
+  if (ratio < SENSITIVITY_RATIO_BANDS[["MODERATE"]]) return("MODERATE")
+  if (ratio < SENSITIVITY_RATIO_BANDS[["MILD"]]) return("MILD")
+  "MINIMAL"
+}
+
+worst_severity <- function(severities) {
+  severities <- severities[!is.na(severities) & severities != "UNKNOWN"]
+  if (length(severities) == 0) return("UNKNOWN")
+  c("MINIMAL", "MILD", "MODERATE", "SEVERE")[max(
+    vapply(severities, severity_rank, integer(1)))]
+}
+
+# Bacon comparison types whose control group is already treated.
+BACON_FORBIDDEN_TYPES <- c("Later vs Earlier Treated", "Later vs Always Treated")
 
 severity_rank <- function(sev) {
   idx <- match(sev, c("MINIMAL", "MILD", "MODERATE", "SEVERE"))
@@ -99,7 +139,7 @@ run_bacon_decomp <- function(df, outcome_var, id_var, time_var, treat_col) {
 
   # res is a data.frame with columns: treated, untreated, estimate, weight, type
   types <- as.character(res$type)
-  forbidden_mask <- types == "Later vs Earlier Treated"
+  forbidden_mask <- types %in% BACON_FORBIDDEN_TYPES
   forbidden_weight <- sum(res$weight[forbidden_mask], na.rm = TRUE)
   forbidden_pct <- 100 * forbidden_weight
 
@@ -151,21 +191,43 @@ run_twfe_weights <- function(df, outcome_var, id_var, time_var, treat_col,
     type = type
   )
 
+  summarize_twfe_weights(wt, type)
+}
+
+# Pure summary of a twowayfeweights result (list with sum_plus, sum_minus,
+# nr_plus, nr_minus, beta, sensibility) so it can be tested without refitting.
+summarize_twfe_weights <- function(wt, type = "feTR") {
   sum_plus  <- as.numeric(wt$sum_plus  %||% 0)
   sum_minus <- as.numeric(wt$sum_minus %||% 0)
   denom <- sum_plus + abs(sum_minus)
   neg_pct <- if (denom > 0) 100 * abs(sum_minus) / denom else 0
+  n_pos <- as.numeric(wt$nr_plus  %||% NA_real_)
+  n_neg <- as.numeric(wt$nr_minus %||% NA_real_)
+  cell_share <- if (is.finite(n_pos + n_neg) && n_pos + n_neg > 0) {
+    100 * n_neg / (n_pos + n_neg)
+  } else NA_real_
+  beta <- as.numeric(wt$beta %||% NA_real_)
+  sens <- as.numeric(wt$sensibility %||% NA_real_)
+  ratio <- if (is.finite(sens) && is.finite(beta) && beta != 0) sens / abs(beta) else NA_real_
+
+  severity <- worst_severity(c(
+    classify_severity(abs(sum_minus), NEG_WEIGHT_SUM_BANDS),
+    classify_severity(cell_share, NEG_CELL_SHARE_BANDS),
+    classify_sensitivity_ratio(ratio)))
 
   list(
-    negative_weight_pct = as.numeric(neg_pct),
-    severity            = classify_severity(neg_pct),
-    n_positive          = as.integer(wt$nr_plus  %||% NA_integer_),
-    n_negative          = as.integer(wt$nr_minus %||% NA_integer_),
-    sum_positive        = sum_plus,
-    sum_negative        = sum_minus,
-    beta                = as.numeric(wt$beta %||% NA_real_),
-    sensibility         = as.numeric(wt$sensibility %||% NA_real_),
-    type                = type
+    negative_weight_pct     = as.numeric(neg_pct),
+    negative_weight_sum     = abs(sum_minus),
+    negative_cell_share_pct = cell_share,
+    sensitivity_ratio       = ratio,
+    severity                = severity,
+    n_positive              = as.integer(n_pos),
+    n_negative              = as.integer(n_neg),
+    sum_positive            = sum_plus,
+    sum_negative            = sum_minus,
+    beta                    = beta,
+    sensibility             = sens,
+    type                    = type
   )
 }
 
@@ -252,14 +314,7 @@ run_diagnose_twfe <- function(df, schema, params) {
          call. = FALSE)
   }
 
-  severities <- c(bacon_result$severity, weights_result$severity)
-  severities <- severities[!is.null(severities) & !is.na(severities)]
-  overall <- if (length(severities) == 0) {
-    "UNKNOWN"
-  } else {
-    c("MINIMAL", "MILD", "MODERATE", "SEVERE")[max(
-      vapply(severities, severity_rank, integer(1)))]
-  }
+  overall <- worst_severity(c(bacon_result$severity, weights_result$severity))
 
   list(
     bacon            = bacon_result,

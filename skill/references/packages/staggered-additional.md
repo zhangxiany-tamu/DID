@@ -1,6 +1,6 @@
 # staggered: Additional Practical Notes (Repo-Derived)
 
-This addendum captures repository details beyond what is repeated in `staggered.md`.
+This addendum captures repository details not covered in the quick start.
 
 ## Repository Coverage
 

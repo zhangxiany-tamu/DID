@@ -4,15 +4,20 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 ## How To Use This File
 
-- Start here for package orientation and function selection.
-- For current arguments and package examples, use [installed help](#installed-help-topics).
-- For repository-derived implementation insights, read `YatchewTest-additional.md`.
+- Start here for testing whether a conditional mean is linear (or a polynomial
+  of a given order) in a treatment dose.
+- For current arguments, use [installed help](#installed-help-topics).
+- For implementation notes, read `YatchewTest-additional.md`.
 
 ## Quick Workflow
 
-1. Use `yatchew_test(...)` to test linearity in treatment-response relationships.
-2. Use the `data.frame` method when working with tabular inputs.
+1. Call `yatchew_test(data, Y, D, het_robust = TRUE)`; `order = k` tests a
+   degree-k polynomial (`order = 0` tests a constant mean).
+2. Read the p-value from `result$results[, "p-value"]`. The result has no
+   `p_value` element.
 3. Treat results as functional-form diagnostics, not identification tests.
+4. In heterogeneous adoption designs, `DIDHAD::did_had(yatchew = TRUE)` runs
+   the same test for each effect and placebo.
 
 ## Layer 5 Source (GitHub)
 
@@ -25,46 +30,39 @@ From the installed skill directory (the `skill/` directory in this repository):
 
 ```bash
 Rscript scripts/package-doc.R YatchewTest
-Rscript scripts/package-doc.R YatchewTest yatchew_test
+Rscript scripts/package-doc.R YatchewTest yatchew_test.data.frame
 ```
 
 The first command lists help topics and aliases from your installed version.
-The second reads one topic with its version, library path, and recorded Git SHA.
-Use `--lib /path/to/R/library` to select a library explicitly.
-
-If R or the package is unavailable, [YatchewTest.md](YatchewTest.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+The second reads the data-frame method, which documents the arguments.
+Use `--lib /path/to/R/library` to select a library explicitly. Without a local
+installation, read the reference manual for the version you plan to install on
+[CRAN](https://cran.r-project.org/package=YatchewTest).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
 ## Common Use Case Example
 
-This example demonstrates the core functionality of the YatchewTest package by testing whether a relationship between variables is linear, which is useful for validating functional form assumptions in regression models.
-
 ```r
 library(YatchewTest)
 
-# Generate sample data with nonlinear relationship
 set.seed(123)
 n <- 1000
-x <- rnorm(n, 0, 1)
-y <- 2 + 0.5 * x + 0.3 * x^2 + rnorm(n, 0, 1)  # Quadratic relationship
-data <- data.frame(x = x, y = y)
+x <- rnorm(n)
+y <- 2 + 0.5 * x + 0.3 * x^2 + rnorm(n)        # quadratic relationship
+test_data <- data.frame(x = x, y = y)
 
-# Test for linearity
-linear_test <- yatchew_test(
-  data = data,
-  Y = "y",              # Dependent variable
-  D = "x",              # Independent variable
-  het_robust = TRUE     # Robust to heteroskedasticity
-)
+linear <- yatchew_test(data = test_data, Y = "y", D = "x", het_robust = TRUE)
+print(linear)
+linear$results[, "p-value"]                     # about 8e-05: reject linearity
 
-# View results
-print(linear_test)
+quadratic <- yatchew_test(data = test_data, Y = "y", D = "x",
+                          het_robust = TRUE, order = 2)
+quadratic$results[, "p-value"]                  # about 0.75: quadratic is fine
 ```
 
 ## Reading Strategy
 
 - Use this file to pick the right test entry point.
-- Use `YatchewTest.md` for argument-level details.
+- Use installed help for argument-level details.
 - For deep function internals, consult the GitHub source linked in Layer 5 above.

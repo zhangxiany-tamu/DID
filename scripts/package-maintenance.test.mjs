@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import {
-  REGISTRY, ROOT, comparePackage, packageIndex, statusReport,
+  DOC_SET, REGISTRY, ROOT, comparePackage, packageIndex, statusReport,
   validateObservations, validateRegistry, workflowInventory,
 } from './package-maintenance.mjs';
 
 // ## Contents
 // - [Registry validation](#registry-validation)
+// - [Package doc set](#package-doc-set)
 // - [Observed API comparison](#observed-api-comparison)
 // - [Status semantics](#status-semantics)
 // - [Observation completeness](#observation-completeness)
@@ -86,6 +87,34 @@ test('registry mappings must match the actual maintained estimator adapters', ()
   assert.throws(() => validateRegistry(input), /estimator|adapter|mapping/i);
 });
 
+test('registry notes are optional single-line strings rendered in the package index', () => {
+  const input = registry();
+  const staggered = input.packages.find(p => p.name === 'staggered');
+  staggered.note = 'Fixture note';
+  const packages = validateRegistry(input);
+  assert.match(packageIndex(packages), /\| Package \| Method priority \| Installation \| Role \| Source \| Notes \|/);
+  assert.match(packageIndex(packages), /\[staggered\]\(packages\/staggered_quick_start\.md\).*\| Fixture note \|/);
+  assert.ok(!workflowInventory(packages).includes('Fixture note'));
+  for (const note of [42, '', '   ', 'a | b', 'line\nbreak']) {
+    const bad = registry();
+    bad.packages.find(p => p.name === 'staggered').note = note;
+    assert.throws(() => validateRegistry(bad), /note/i, JSON.stringify(note));
+  }
+});
+
+test('registry records the 2026-12 P1 additions as optional or manual CRAN packages with docs', () => {
+  const packages = validateRegistry(registry());
+  for (const name of ['contdid', 'triplediff', 'fect', 'DIDHAD']) {
+    const p = packages.find(item => item.name === name);
+    assert.ok(p, name);
+    assert.equal(p.priority, 'P1', name);
+    assert.ok(['optional', 'manual'].includes(p.install), name);
+    assert.equal(p.source, 'cran', name);
+    assert.equal(p.docs, true, name);
+    assert.ok(p.functions.length > 0, name);
+  }
+});
+
 test('CLI help executes when the script is invoked through a symlink', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'did-maintenance-link-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -95,6 +124,40 @@ test('CLI help executes when the script is invoked through a symlink', (t) => {
     { encoding: 'utf8', timeout: 30_000 });
   assert.equal(proc.status, 0, proc.stderr);
   assert.match(proc.stdout, /Usage: node scripts\/package-maintenance\.mjs/);
+});
+
+// ## Package doc set
+
+// Copies the two-file doc set of every documented package into an isolated root.
+function docSetRoot(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'did-doc-set-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'skill/references/packages');
+  mkdirSync(dir, { recursive: true });
+  for (const p of registry().packages.filter(item => item.docs)) {
+    for (const suffix of DOC_SET) writeFileSync(join(dir, p.name + suffix), `# ${p.name}\n`);
+  }
+  return dir;
+}
+
+test('the package doc set is a quick start plus additional notes', (t) => {
+  assert.deepEqual(DOC_SET, ['_quick_start.md', '-additional.md']);
+  const dir = docSetRoot(t);
+  assert.doesNotThrow(() => validateRegistry(registry(), join(dir, '../../..')));
+  rmSync(join(dir, 'did-additional.md'));
+  assert.throws(() => validateRegistry(registry(), join(dir, '../../..')), /Missing package reference: did-additional\.md/);
+});
+
+test('retired full manuals cannot return beside the doc set', (t) => {
+  const dir = docSetRoot(t);
+  writeFileSync(join(dir, 'did.md'), '# copied manual\n');
+  assert.throws(() => validateRegistry(registry(), join(dir, '../../..')), /Retired full manual.*did\.md/);
+});
+
+test('the repository ships no retired full manuals', () => {
+  for (const p of registry().packages) {
+    assert.ok(!existsSync(join(ROOT, 'skill/references/packages', `${p.name}.md`)), `${p.name}.md`);
+  }
 });
 
 // ## Observed API comparison

@@ -2,18 +2,17 @@
 // ============================================================================
 // did-mcp — Entry Point
 // ============================================================================
+// Environment: R_PATH, DID_MCP_RECYCLE_AFTER_CALLS, DID_MCP_TIMEOUT_MS and
+// DID_MCP_TIMEOUT_<TOOL>_MS (see src/config.ts).
 
+import { readServerConfig } from "./config.js";
 import { startServer } from "./server.js";
 
-const rPath = process.env.R_PATH || "Rscript";
-const recycleAfterCalls = process.env.DID_MCP_RECYCLE_AFTER_CALLS
-  ? parseInt(process.env.DID_MCP_RECYCLE_AFTER_CALLS, 10)
-  : undefined;
+async function main(): Promise<void> {
+  await startServer(readServerConfig(process.env));
+}
 
-startServer({
-  rPath,
-  recycleAfterCalls,
-}).catch((err) => {
-  console.error("Failed to start did-mcp server:", err);
+main().catch((err: unknown) => {
+  console.error("Failed to start did-mcp server:", err instanceof Error ? err.message : err);
   process.exit(1);
 });

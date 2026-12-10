@@ -62,6 +62,12 @@ dispatch_load_panel <- function(id, params) {
       }
     }
 
+    # Character / factor unit IDs are integer-encoded once here; every
+    # estimator then sees the same numeric id. The mapping stays on the stored
+    # panel as attr(df, "did_id_map") and is echoed in the result.
+    df <- encode_unit_ids(df, id_var)
+    id_map <- attr(df, "did_id_map")
+
     store_object(handle_id, df)
 
     n_obs     <- nrow(df)
@@ -84,7 +90,9 @@ dispatch_load_panel <- function(id, params) {
         n_units     = n_units,
         n_periods   = n_periods,
         columns     = as.list(names(df)),
-        schema      = schema
+        schema      = schema,
+        id_encoded  = !is.null(id_map),
+        id_map_size = if (is.null(id_map)) 0L else nrow(id_map)
       ),
       objectsCreated = list(
         list(

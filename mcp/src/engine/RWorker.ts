@@ -1,35 +1,25 @@
 // ============================================================================
 // did-mcp — R Worker Subprocess Manager
 // ============================================================================
-// Spawns a single R bridge.R process. NDJSON over stdin/stdout.
-// Handles timeout, crash, and interactive-prompt stall detection.
+// Spawns one R bridge.R process and speaks NDJSON over stdin/stdout. Each
+// call's timer starts when the request is written to the worker. Detects
+// crashes and interactive-prompt stalls; keeps only the tail of stderr.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
-import type { RpcRequest, RpcResponse } from "../types.js";
+import { dirname } from "node:path";
+import type { RpcResponse } from "../types.js";
 import { NdjsonCodec, encodeNdjson } from "./protocol.js";
+import { defaultBridgeScript } from "./bridgePath.js";
 
-// Walk up from the compiled file until package.json is found, then locate r/.
-function findProjectRoot(startDir: string): string {
-  let dir = startDir;
-  for (let i = 0; i < 10; i++) {
-    if (existsSync(resolve(dir, "package.json"))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return process.cwd();
-}
-
-function findBridgeScript(): string {
-  const thisDir = dirname(fileURLToPath(import.meta.url));
-  const root = findProjectRoot(thisDir);
-  return resolve(root, "r", "bridge.R");
-}
-
-const BRIDGE_SCRIPT = findBridgeScript();
+export const STDERR_BUFFER_MAX_CHARS = 64 * 1024;
+export const STARTUP_TIMEOUT_MS = 15_000;
+export const GRACEFUL_STOP_MS = 5_000;
+export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+const STDERR_EXCERPT_CHARS = 500;
+const READY_SENTINEL_ID = 0;
+// graphics + grDevices on top of the base set: panelView (did_plot_rollout)
+// calls base-graphics title() and fails if graphics is not attached.
+const R_DEFAULT_PACKAGES = "base,stats,utils,methods,graphics,grDevices";
 
 const STALL_PATTERNS = [
   /\(y\/n\)/i,
@@ -40,225 +30,246 @@ const STALL_PATTERNS = [
   /Enter an item from the menu/i,
 ];
 
+export class RCallTimeoutError extends Error {
+  readonly method: string;
+  readonly timeoutMs: number;
+
+  constructor(method: string, timeoutMs: number) {
+    super(`R call '${method}' timed out after ${timeoutMs} ms`);
+    this.name = "RCallTimeoutError";
+    this.method = method;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/** Appends `chunk` and keeps only the last `max` characters. */
+export function appendCapped(buffer: string, chunk: string, max = STDERR_BUFFER_MAX_CHARS): string {
+  const next = buffer + chunk;
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
 type PendingRequest = {
-  resolve: (response: RpcResponse) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  readonly method: string;
+  readonly timeoutMs: number;
+  readonly resolve: (response: RpcResponse) => void;
+  readonly reject: (error: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
 };
 
 export type RWorkerConfig = {
-  rPath: string;
-  timeoutMs: number;
-  onCrash?: (error: Error) => void;
-  onStall?: (lastOutput: string) => void;
+  readonly rPath: string;
+  /** Default budget for call() when no per-call timeout is given. */
+  readonly timeoutMs: number;
+  /** Script to run instead of bridge.R (tests wrap bridge.R this way). */
+  readonly bridgeScript?: string;
+  /** Extra environment variables for the R process. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly onCrash?: (error: Error) => void;
+  readonly onStall?: (lastOutput: string) => void;
 };
 
 const DEFAULT_CONFIG: RWorkerConfig = {
   rPath: "Rscript",
-  timeoutMs: 60_000,
+  timeoutMs: DEFAULT_CALL_TIMEOUT_MS,
 };
+
+function withEntry<K, V>(map: ReadonlyMap<K, V>, key: K, value: V): ReadonlyMap<K, V> {
+  return new Map([...map, [key, value]]);
+}
+
+function withoutEntry<K, V>(map: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> {
+  return new Map([...map].filter(([k]) => k !== key));
+}
 
 export class RWorker {
   private proc: ChildProcess | null = null;
   private codec: NdjsonCodec | null = null;
   private requestId = 0;
-  private pending = new Map<number, PendingRequest>();
-  private config: RWorkerConfig;
-  private lastStdout = "";
-  private stderrBuffer = "";
-  private _started = false;
-  private _intentionalStop = false;
+  private pending: ReadonlyMap<number, PendingRequest> = new Map();
+  private readonly config: RWorkerConfig;
+  private stderrTail = "";
+  private started = false;
+  private stopping = false;
 
-  constructor(config?: Partial<RWorkerConfig>) {
+  constructor(config: Partial<RWorkerConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 
   get isRunning(): boolean {
-    return this.proc !== null && !this.proc.killed && this._started;
+    const proc = this.proc;
+    return proc !== null && this.started && proc.exitCode === null && proc.signalCode === null;
+  }
+
+  get pid(): number | null {
+    return this.proc?.pid ?? null;
+  }
+
+  /** The last STDERR_BUFFER_MAX_CHARS characters the worker wrote to stderr. */
+  get stderr(): string {
+    return this.stderrTail;
   }
 
   async start(): Promise<void> {
-    if (this.proc) {
-      throw new Error("Worker already started");
-    }
+    if (this.proc) throw new Error("Worker already started");
+    // bridge.R's directory, also when a test wrapper script is run instead.
+    const bridgeScript = defaultBridgeScript();
+    const proc = spawn(this.config.rPath, ["--vanilla", this.config.bridgeScript ?? bridgeScript], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        R_DEFAULT_PACKAGES,
+        DID_MCP_BRIDGE_DIR: dirname(bridgeScript),
+        ...this.config.env,
+      },
+    });
+    this.proc = proc;
 
     return new Promise<void>((resolveStart, rejectStart) => {
-      const bridgeDir = resolve(BRIDGE_SCRIPT, "..");
-      const proc = spawn(this.config.rPath, ["--vanilla", BRIDGE_SCRIPT], {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: {
-          ...process.env,
-          // Load graphics + grDevices in addition to the base set — panelView
-          // (did_plot_rollout) triggers base-graphics `title()` via ggplot
-          // rendering on some modes, and fails with "object 'title' not
-          // found" if the graphics package isn't on the search path.
-          R_DEFAULT_PACKAGES: "base,stats,utils,methods,graphics,grDevices",
-          DID_MCP_BRIDGE_DIR: bridgeDir,
-        },
-      });
-
-      this.proc = proc;
-
-      const codec = new NdjsonCodec(
-        (response) => {
-          // id=0 is the bridge's ready sentinel; emitted once, before the
-          // NDJSON main loop. Fulfills start() so the pool does not have to
-          // guess a warm-up duration.
-          if (response.id === 0) {
-            if (!this._started) {
-              this._started = true;
-              resolveStart();
-            }
-            return;
-          }
-          const pending = this.pending.get(response.id);
-          if (pending) {
-            clearTimeout(pending.timer);
-            this.pending.delete(response.id);
-            pending.resolve(response);
-          }
-        },
-        (error) => {
-          console.error("[RWorker] NDJSON parse error:", error.message);
-        },
+      const startupTimer = setTimeout(
+        () => failStart(new Error(`R bridge did not emit its ready sentinel within ${STARTUP_TIMEOUT_MS} ms. stderr: ${this.stderrExcerpt()}`)),
+        STARTUP_TIMEOUT_MS,
       );
-
-      this.codec = codec;
-
-      proc.stdout!.setEncoding("utf-8");
-      proc.stdout!.on("data", (chunk: string) => {
-        this.lastStdout = chunk;
-        codec.feed(chunk);
-      });
-
-      proc.stderr!.setEncoding("utf-8");
-      proc.stderr!.on("data", (chunk: string) => {
-        this.stderrBuffer += chunk;
-        for (const pattern of STALL_PATTERNS) {
-          if (pattern.test(chunk)) {
-            this.config.onStall?.(chunk);
-          }
-        }
-      });
-
-      proc.on("error", (err) => {
-        if (!this._started) {
-          rejectStart(new Error(`Failed to spawn R process: ${err.message}`));
-        }
-        this.handleCrash(err);
-      });
-
-      proc.on("exit", (code, signal) => {
-        if (!this._started) {
-          rejectStart(
-            new Error(
-              `R process exited during startup: code=${code}, signal=${signal}. stderr: ${this.stderrBuffer.slice(-500)}`,
-            ),
-          );
+      const failStart = (error: Error): void => {
+        clearTimeout(startupTimer);
+        if (this.started) return;
+        this.resetState();
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+        rejectStart(error);
+      };
+      const onReady = (sentinel: RpcResponse): void => {
+        if (sentinel.error) {
+          failStart(new Error(`R bridge failed to start: ${sentinel.error.message}`));
           return;
         }
-        if (this._intentionalStop) return;
-        this.handleCrash(
-          new Error(
-            `R process exited unexpectedly: code=${code}, signal=${signal}. stderr: ${this.stderrBuffer.slice(-500)}`,
-          ),
-        );
+        clearTimeout(startupTimer);
+        this.started = true;
+        resolveStart();
+      };
+
+      this.codec = new NdjsonCodec(
+        (response) => (response.id === READY_SENTINEL_ID ? onReady(response) : this.settle(response)),
+        (error) => console.error(`[RWorker] NDJSON parse error: ${error.message}`),
+      );
+      this.attachStreams(proc);
+
+      // After stop()/kill() or a crash this.proc no longer points at `proc`;
+      // its late events are then ignored.
+      proc.on("error", (err) => {
+        if (this.proc !== proc) return;
+        if (!this.started) failStart(new Error(`Failed to spawn R process '${this.config.rPath}': ${err.message}`));
+        else if (!this.stopping) this.handleCrash(err);
       });
-
-      // Hard cap on warm-up: if bridge.R is stuck before it emits ready, fail
-      // start() with a descriptive error rather than dangling indefinitely.
-      const startupTimeoutMs = 15_000;
-      const startupTimer = setTimeout(() => {
-        if (!this._started) {
-          rejectStart(
-            new Error(
-              `R bridge did not emit ready sentinel within ${startupTimeoutMs}ms. ` +
-                `stderr: ${this.stderrBuffer.slice(-500)}`,
-            ),
-          );
-        }
-      }, startupTimeoutMs);
-
-      proc.on("exit", () => clearTimeout(startupTimer));
+      proc.on("exit", (code, signal) => {
+        if (this.proc !== proc) return;
+        const detail = `code=${code}, signal=${signal}. stderr: ${this.stderrExcerpt()}`;
+        if (!this.started) failStart(new Error(`R process exited during startup: ${detail}`));
+        else if (!this.stopping) this.handleCrash(new Error(`R process exited unexpectedly: ${detail}`));
+      });
     });
   }
 
-  async call(
+  /** Sends one request; its timer starts now, when it is written to R. */
+  call(
     method: string,
     params: Record<string, unknown>,
+    timeoutMs: number = this.config.timeoutMs,
   ): Promise<RpcResponse> {
-    if (!this.proc || !this.codec) {
-      throw new Error("Worker not started");
-    }
-
+    const proc = this.proc;
+    if (!proc || !this.isRunning) return Promise.reject(new Error("Worker not started"));
     const id = ++this.requestId;
-    const request: RpcRequest = {
-      id,
-      method: method as RpcRequest["method"],
-      params,
-    };
-
     return new Promise<RpcResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(
-          new Error(
-            `R call timed out after ${this.config.timeoutMs}ms: ${method}`,
-          ),
-        );
-      }, this.config.timeoutMs);
-
-      this.pending.set(id, { resolve, reject, timer });
-
-      const encoded = encodeNdjson(request as unknown as Record<string, unknown>);
-      this.proc!.stdin!.write(encoded);
+      const timer = setTimeout(() => this.expire(id), timeoutMs);
+      this.pending = withEntry(this.pending, id, { method, timeoutMs, resolve, reject, timer });
+      proc.stdin!.write(encodeNdjson({ id, method, params }));
     });
   }
 
-  async stop(): Promise<void> {
-    if (!this.proc) return;
+  /** Graceful stop: close stdin, SIGKILL if R has not exited after GRACEFUL_STOP_MS. */
+  stop(): Promise<void> {
+    return this.terminate(false);
+  }
 
-    this._intentionalStop = true;
+  /** Immediate SIGKILL, for a worker that is stuck computing. */
+  kill(): Promise<void> {
+    return this.terminate(true);
+  }
 
-    for (const [id, pending] of this.pending) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error("Worker stopped"));
-      this.pending.delete(id);
-    }
-
+  private terminate(force: boolean): Promise<void> {
     const proc = this.proc;
+    if (!proc) return Promise.resolve();
+    this.stopping = true;
+    this.rejectAll(new Error(force ? "Worker killed" : "Worker stopped"));
+    this.resetState();
+    if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+
+    return new Promise<void>((resolve) => {
+      const escalate = force ? null : setTimeout(() => proc.kill("SIGKILL"), GRACEFUL_STOP_MS);
+      proc.once("exit", () => {
+        if (escalate) clearTimeout(escalate);
+        resolve();
+      });
+      if (force) proc.kill("SIGKILL");
+      else proc.stdin?.end();
+    });
+  }
+
+  private attachStreams(proc: ChildProcess): void {
+    proc.stdout!.setEncoding("utf-8");
+    proc.stdout!.on("data", (chunk: string) => this.codec?.feed(chunk));
+
+    proc.stderr!.setEncoding("utf-8");
+    proc.stderr!.on("data", (chunk: string) => {
+      this.stderrTail = appendCapped(this.stderrTail, chunk);
+      if (STALL_PATTERNS.some((pattern) => pattern.test(chunk))) this.config.onStall?.(chunk);
+    });
+
+    // Without a listener, EPIPE from a dead worker would crash the server.
+    proc.stdin!.on("error", (err) => {
+      console.error(`[RWorker] write to R stdin failed: ${err.message}`);
+    });
+  }
+
+  private settle(response: RpcResponse): void {
+    const entry = this.pending.get(response.id);
+    if (!entry) {
+      console.error(`[RWorker] dropping response for unknown or expired request ${response.id}`);
+      return;
+    }
+    clearTimeout(entry.timer);
+    this.pending = withoutEntry(this.pending, response.id);
+    entry.resolve(response);
+  }
+
+  private expire(id: number): void {
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    this.pending = withoutEntry(this.pending, id);
+    entry.reject(new RCallTimeoutError(entry.method, entry.timeoutMs));
+  }
+
+  private rejectAll(error: Error): void {
+    const entries = [...this.pending.values()];
+    this.pending = new Map();
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      entry.reject(error);
+    }
+  }
+
+  private resetState(): void {
     this.proc = null;
     this.codec?.reset();
     this.codec = null;
-    this._started = false;
-
-    return new Promise<void>((resolve) => {
-      const killTimer = setTimeout(() => {
-        proc.kill("SIGKILL");
-        resolve();
-      }, 5000);
-
-      proc.on("exit", () => {
-        clearTimeout(killTimer);
-        resolve();
-      });
-
-      proc.stdin?.end();
-    });
+    this.started = false;
   }
 
   private handleCrash(error: Error): void {
-    for (const [id, pending] of this.pending) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error(`R worker crashed: ${error.message}`));
-      this.pending.delete(id);
-    }
-
-    this.proc = null;
-    this.codec?.reset();
-    this.codec = null;
-    this._started = false;
-
+    this.rejectAll(new Error(`R worker crashed: ${error.message}`));
+    this.resetState();
     this.config.onCrash?.(error);
+  }
+
+  private stderrExcerpt(): string {
+    return this.stderrTail.slice(-STDERR_EXCERPT_CHARS);
   }
 }

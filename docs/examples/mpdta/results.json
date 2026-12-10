@@ -1,0 +1,243 @@
+{
+  "seed": 20231,
+  "versions": {
+    "R": "4.5.2",
+    "did": "2.3.0",
+    "fixest": "0.13.2",
+    "didimputation": "0.5.0",
+    "did2s": "1.2.0",
+    "staggered": "1.2.2",
+    "bacondecomp": "0.1.1",
+    "TwoWayFEWeights": "2.0.4",
+    "pretrends": "0.1.0",
+    "HonestDiD": "0.2.6"
+  },
+  "design": {
+    "route": "STAGGERED",
+    "cohorts": [
+      2004,
+      2006,
+      2007
+    ],
+    "units": 500,
+    "periods": 5,
+    "everTreated": 191,
+    "neverTreated": 309,
+    "balanced": true,
+    "checksPassed": true
+  },
+  "twfe": {
+    "severity": "MILD",
+    "beta": -0.0365489366740671,
+    "bacon": {
+      "forbidden_weight_pct": 5.39242281888076,
+      "severity": "MINIMAL",
+      "overall_estimate": -0.0365489366740661,
+      "n_pairs": 9,
+      "by_type": [
+        {
+          "type": "Earlier vs Later Treated",
+          "total_weight": 0.083301353729704,
+          "mean_estimate": -0.0393943086679942,
+          "n_pairs": 3
+        },
+        {
+          "type": "Later vs Earlier Treated",
+          "total_weight": 0.0539242281888076,
+          "mean_estimate": 0.0150858493826351,
+          "n_pairs": 3
+        },
+        {
+          "type": "Treated vs Untreated",
+          "total_weight": 0.862774418081488,
+          "mean_estimate": -0.0484750689973052,
+          "n_pairs": 3
+        }
+      ]
+    },
+    "weights": {
+      "negative_weight_pct": 1.06205235140983,
+      "negative_weight_sum": 0.0108510103349258,
+      "negative_cell_share_pct": 6.87285223367698,
+      "sensitivity_ratio": 2.26172276252899,
+      "severity": "MILD",
+      "n_positive": 271,
+      "n_negative": 20,
+      "sum_positive": 1.01085101033492,
+      "sum_negative": -0.0108510103349258,
+      "beta": -0.0365489366740671,
+      "sensibility": 0.0826635620219683,
+      "type": "feTR"
+    },
+    "recommendation": "Report TWFE alongside at least one robust estimator (CS) as a robustness check."
+  },
+  "estimates": {
+    "cs": {
+      "att": -0.0397636256230435,
+      "se": 0.0124504689824499,
+      "ci_lower": -0.0641660964192784,
+      "ci_upper": -0.0153611548268086,
+      "pvalue": 0.00140440011009813
+    },
+    "sa": {
+      "att": -0.0399512751551735,
+      "se": 0.0117962774417539,
+      "ci_lower": -0.0630715540926534,
+      "ci_upper": -0.0168309962176936,
+      "pvalue": 0.000707207237103491
+    },
+    "bjs": {
+      "att": -0.0477099151094741,
+      "se": 0.0132224886500106,
+      "ci_lower": -0.0736255166494846,
+      "ci_upper": -0.0217943135694636,
+      "pvalue": 0.000308281008849498
+    },
+    "did2s": {
+      "att": -0.0477099151094741,
+      "se": 0.0134784088236806,
+      "ci_lower": -0.074127110972795,
+      "ci_upper": -0.0212927192461532,
+      "pvalue": 0.000400538042750309
+    },
+    "staggered": {
+      "att": -0.0470539142103008,
+      "se": 0.011613840108099,
+      "ci_lower": -0.0698166225443816,
+      "ci_upper": -0.0242912058762199,
+      "pvalue": 0.0000508820660456433
+    }
+  },
+  "estimatorErrors": [],
+  "eventStudy": [
+    {
+      "event_time": -4,
+      "estimate": 0.00330635669251231,
+      "se": 0.0236285253410288,
+      "ci_lower": -0.0562021611900047,
+      "ci_upper": 0.0628148745750293,
+      "is_reference": false
+    },
+    {
+      "event_time": -3,
+      "estimate": 0.0269565876588681,
+      "se": 0.01816646677788,
+      "ci_lower": -0.0187957179764084,
+      "ci_upper": 0.0727088932941445,
+      "is_reference": false
+    },
+    {
+      "event_time": -2,
+      "estimate": 0.0242689034145073,
+      "se": 0.0148858376078164,
+      "ci_lower": -0.0132211269913604,
+      "ci_upper": 0.061758933820375,
+      "is_reference": false
+    },
+    {
+      "event_time": -1,
+      "estimate": 0,
+      "se": "NA",
+      "ci_lower": "NA",
+      "ci_upper": "NA",
+      "is_reference": true
+    },
+    {
+      "event_time": 0,
+      "estimate": -0.0189221990834248,
+      "se": 0.0125268493350837,
+      "ci_lower": -0.0504711098558636,
+      "ci_upper": 0.012626711689014,
+      "is_reference": false
+    },
+    {
+      "event_time": 1,
+      "estimate": -0.0535893473848311,
+      "se": 0.0179056827370148,
+      "ci_lower": -0.0986848675654369,
+      "ci_upper": -0.00849382720422535,
+      "is_reference": false
+    },
+    {
+      "event_time": 2,
+      "estimate": -0.136274346328677,
+      "se": 0.0383972148485787,
+      "ci_lower": -0.232977856745717,
+      "ci_upper": -0.0395708359116358,
+      "is_reference": false
+    },
+    {
+      "event_time": 3,
+      "estimate": -0.100811363085404,
+      "se": 0.0365654549253592,
+      "ci_lower": -0.192901580181168,
+      "ci_upper": -0.00872114598964034,
+      "is_reference": false
+    }
+  ],
+  "eventStudyBasePeriod": "universal",
+  "eventStudyBands": "uniform",
+  "eventStudyCovariance": "influence_function",
+  "power": {
+    "referencePeriod": -1,
+    "detectableSlopes": [
+      {
+        "target_power": 0.5,
+        "slope": 0.0136392189893204
+      },
+      {
+        "target_power": 0.8,
+        "slope": 0.020601654282906
+      }
+    ]
+  },
+  "sensitivity": {
+    "target": "average of post-period effects e=0..3",
+    "original": {
+      "lb": -0.115736556316747,
+      "ub": -0.0390620716244211,
+      "method": "Original",
+      "Delta": "NA"
+    },
+    "robust": [
+      {
+        "lb": -0.11473737428015,
+        "ub": -0.0403342988083803,
+        "method": "C-LF",
+        "Delta": "DeltaRM",
+        "Mbar": 0
+      },
+      {
+        "lb": -0.153896887686344,
+        "ub": 0.0019579756703097,
+        "method": "C-LF",
+        "Delta": "DeltaRM",
+        "Mbar": 0.5
+      },
+      {
+        "lb": -0.211069777259388,
+        "ub": 0.0614804360477253,
+        "method": "C-LF",
+        "Delta": "DeltaRM",
+        "Mbar": 1
+      },
+      {
+        "lb": -0.273724998709299,
+        "ub": 0.124135657497636,
+        "method": "C-LF",
+        "Delta": "DeltaRM",
+        "Mbar": 1.5
+      },
+      {
+        "lb": -0.336380220159211,
+        "ub": 0.187574069215671,
+        "method": "C-LF",
+        "Delta": "DeltaRM",
+        "Mbar": 2
+      }
+    ],
+    "breakdownM": 0.4765625,
+    "breakdownCensored": false,
+    "significantOriginal": true
+  }
+}

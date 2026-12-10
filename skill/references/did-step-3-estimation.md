@@ -1,7 +1,9 @@
 # Step 3: Choose and Run Robust Estimators (5 Core Methods)
 
 ## Contents
+- [Tool-Aware Path](#tool-aware-path)
 - [Estimator Comparison Table](#estimator-comparison-table)
+- [Before Any Estimator: Drop Always-Treated Units](#before-any-estimator-drop-always-treated-units)
 - [1. Callaway & Sant'Anna (did)](#1-callaway--santanna-did)
 - [2. Sun & Abraham (fixest)](#2-sun--abraham-fixest)
 - [3. Borusyak-Jaravel-Spiess / BJS (didimputation)](#3-borusyak-jaravel-spiess--bjs-didimputation)
@@ -21,35 +23,66 @@
   - [Step C: Check Covariate Overlap](#step-c-check-covariate-overlap)
   - [Step D: Re-Estimate with Covariates](#step-d-re-estimate-with-covariates)
   - [Covariate Syntax Across Estimators](#covariate-syntax-across-estimators)
-  - [Step E: Formal Conditional Pre-Test](#step-e-formal-conditional-pre-test)
+  - [Step E: Pre-Test of Conditional Parallel Trends](#step-e-pre-test-of-conditional-parallel-trends)
 
 This file covers the five core heterogeneity-robust estimators for staggered DiD with binary, absorbing treatment. Treat this file as the authoritative Step 3 workflow contract; `SKILL.md` should only route here. For non-binary, reversible, or continuous treatments, see `did-advanced-methods.md`.
 
+All examples use `did::mpdta` (500 counties, 2003-2007, cohorts 2004, 2006 and 2007, 309 never-treated counties). `mpdta$treat` is an ever-treated flag, so the examples build the currently-treated indicator `D` themselves.
+
 ## Tool-Aware Path
 
-When `did-mcp` is registered, run estimators via the three Step 3 tools instead of writing the per-package R by hand. Each tool handles the never-treated coding conversion automatically and returns a standardized `{overall, event_study, metadata, handle}` envelope so all five estimators produce the same response shape.
+When `did-mcp` is registered, run estimators via the three Step 3 tools instead of writing the per-package R by hand. Each tool converts the never-treated coding for its estimator and returns a standardized `{overall, event_study, metadata, handle}` envelope.
 
 | Goal | Tool | Notes |
 |---|---|---|
-| Run one of five estimators | `did_estimate` with `estimator` ∈ {`cs`, `sa`, `bjs`, `did2s`, `staggered`} | `cs` → CS (`did::att_gt` + `aggte`), `sa` → SA (`fixest::feols` + `sunab`), `bjs` → BJS (`didimputation::did_imputation`, requires balanced panel), `did2s` → Gardner (`did2s::did2s`), `staggered` → Roth-Sant'Anna (`staggered::staggered`). |
-| Run several and compare | `did_compare_estimators` with an `estimators` array | Returns per-estimator envelopes + a wide comparison table keyed on `event_time`. |
-| Pull a canonical event study | `did_extract_event_study` on any `estimate_N` handle | Returns `{betahat, sigma, tVec, sigma_is_diagonal_fallback, fallback_reason}`. SA uses a matched event-time VCOV via `HonestDiD:::sunab_beta_vcv`; did2s preserves its full `vcov()` matrix matched by coefficient names. Other paths may use diagonal fallback with `reason="se_only"`. Always check that flag before downstream inference. |
+| Run one of five estimators | `did_estimate` with `estimator` ∈ {`cs`, `sa`, `bjs`, `did2s`, `staggered`} | `cs` → `did::att_gt` + `aggte` (`base_period = "universal"` by default; optional `seed`), `sa` → `fixest::feols` + `sunab`, `bjs` → `didimputation::did_imputation` (no balance requirement), `did2s` → `did2s::did2s` (all fixed effects kept), `staggered` → `staggered::staggered`. The overall ATT for `bjs` and `did2s` is each package's static ATT. |
+| Run several and compare | `did_compare_estimators` with an `estimators` array | Per-estimator envelopes plus a wide table keyed on `event_time`. |
+| Pull a canonical event study | `did_extract_event_study` on any `estimate_N` handle | Returns `{betahat, sigma, tVec, sigma_is_diagonal_fallback, fallback_reason, vcov_source, reference_period}`. CS uses the influence-function covariance (see [Clustering](#clustering-standard-errors)), SA uses `HonestDiD:::sunab_beta_vcv`, did2s its full `vcov()`. BJS and staggered report standard errors only, so their `sigma` is diagonal and flagged. `reference_period` is the omitted event time: -1, or -1 - anticipation for CS. The pre-period coefficients of did2s and staggered are not comparable placebo estimates and the tools warn about it: use `cs` or `sa` for Steps 4-5. |
 
-**Covariates**: pass `xformla_vars: string[]` (e.g. `["lpop", "educ"]`); each wrapper converts to the right native syntax. **Clustering**: pass `cluster_var`; defaults to the panel's id_var. **Event window**: `min_e` / `max_e` restrict both the event-study output and any internal aggregation.
+**Always-treated units** (first treated at or before the first sample period) are dropped before every estimator, as `did` does; the count is `metadata.n_always_treated_dropped`, with the warning "Dropped N always-treated unit(s) ...". **SA without never-treated units** uses the last-treated cohort G as the control and drops periods >= G; the metadata then has `control_group = "last_treated_cohort"` and `control_cutoff_period = G`.
 
-**Covariate-aware single-period DiD**: when the design reduces to a two-period pre/post slice and you want doubly-robust inference with explicit covariates, use `did_drdid` (wraps `DRDID::drdid`) — see Step 5.
+**Covariates**: pass `xformla_vars: string[]` (e.g. `["lpop"]`). `cs` uses `xformla`; `sa`, `bjs` and `did2s` interact time-invariant covariates with time; `staggered` rejects covariates. **Clustering**: pass `cluster_var`; defaults to the panel's id_var. **Event window**: `min_e` / `max_e` restrict the event-study output.
 
-The R recipes in the rest of this guide remain the authoritative reference and are the **code-gen fallback** when the MCP is not registered.
+**Covariate-aware single-period DiD**: for a two-period design with covariates, use `did_drdid` (wraps `DRDID::drdid`); see Step 5.
+
+The R recipes below are the **code-gen fallback** when the MCP is not registered.
 
 ## Estimator Comparison Table
 
-| Package | Function | Approach | Speed | Control Group | Data Requirement |
-|---------|----------|----------|-------|---------------|------------------|
-| `did` | `att_gt()` + `aggte()` | Callaway-Sant'Anna | Moderate | Not-yet or never | gname = 0 for never-treated |
-| `fixest` | `feols()` + `sunab()` | Sun-Abraham | Very fast | Never or last cohort | Inf for never-treated (NA drops rows) |
-| `didimputation` | `did_imputation()` | Borusyak-Jaravel-Spiess | Moderate | Not-yet-treated | Balanced panel; data.table; gname = 0 for never-treated |
-| `did2s` | `did2s()` | Gardner two-stage | Fast | Not-yet-treated | Binary `treat` indicator |
-| `staggered` | `staggered()` | Roth-Sant'Anna | Moderate | Not-yet-treated | gname = Inf for never-treated |
+| Package | Function | Approach | Comparison units (default) | Never-treated code | Unbalanced panel | Overall ATT |
+|---------|----------|----------|----------------------------|--------------------|------------------|-------------|
+| `did` | `att_gt()` + `aggte()` | Callaway-Sant'Anna | Never-treated (`"notyettreated"` optional) | `0` (`Inf` also works; never `NA`) | Drops units with gaps unless `allow_unbalanced_panel = TRUE` | `aggte(type = "simple")` |
+| `fixest` | `feols()` + `sunab()` | Sun-Abraham | Never-treated; last-treated cohort if none | `Inf` (`NA` drops rows) | Uses available rows | `aggregate(model, agg = "ATT")` |
+| `didimputation` | `did_imputation()` | Borusyak-Jaravel-Spiess | All untreated observations | `0` (`NA`, `Inf` also work) | Uses available rows | Static call (no `horizon`) |
+| `did2s` | `did2s()` | Gardner two-stage | All untreated observations | 0/1 treatment indicator | Uses available rows | Static second stage `i(D, ref = 0)` |
+| `staggered` | `staggered()` | Roth-Sant'Anna | Not-yet-treated cohorts; assumes random timing | `Inf` (`0` is read as a cohort) | Drops units with gaps | `estimand = "simple"` |
+
+On `mpdta` without covariates: CS (never-treated) and the SA aggregate are both -0.0400; BJS and Gardner static ATTs are both -0.0477; `staggered` gives -0.0471. CS/SA weight cohorts by size over post-periods; BJS/Gardner weight every treated observation equally. These are different estimands, so small gaps are expected.
+
+## Before Any Estimator: Drop Always-Treated Units
+
+Units first treated at or before the first sample period have no untreated outcome, so no estimator can use them as treated units, and they must not serve as controls (Step 1, Check 5). `did::att_gt()` drops them itself ("Dropped 5 units that were already treated in the first period."). Drop them once, before every estimator, so that all estimators use the same sample, as the MCP does:
+
+```r
+drop_always_treated <- function(df, idname, tname, gname) {
+  g <- df[[gname]]
+  never <- is.na(g) | g == 0 | is.infinite(g)
+  always <- !never & g <= min(df[[tname]], na.rm = TRUE)
+  ids <- unique(df[[idname]][always])
+  if (length(ids) > 0) {
+    warning(sprintf(
+      "Dropped %d always-treated unit(s) (first treated at or before the first period, so no untreated outcome is observed).",
+      length(ids)), call. = FALSE)
+  }
+  df[!df[[idname]] %in% ids, , drop = FALSE]
+}
+
+library(did)
+data(mpdta)
+mpdta <- drop_always_treated(mpdta, "countyreal", "year", "first.treat")   # none in mpdta
+```
+
+Report the number of dropped units.
 
 ---
 
@@ -64,68 +97,74 @@ install.packages("did")
 
 **`att_gt(yname, tname, idname, gname, data, ...)`** -- Group-time ATTs
 
-Key parameters:
-- `control_group`: `"notyettreated"` (preferred when few never-treated) or `"nevertreated"`
-- `est_method`: `"dr"` (doubly robust, recommended), `"ipw"`, or `"reg"`
-- `xformla`: Covariate formula (e.g., `~ age + educ`)
-- `anticipation`: Periods of possible anticipation (default: 0)
-- `bstrap`: Bootstrap inference (default: TRUE)
-- `clustervars`: Clustering variables
+Key parameters (defaults in `did` 2.3.0):
+- `control_group`: `"nevertreated"` (default) or `"notyettreated"` (adds not-yet-treated units; required when there are no never-treated units).
+- `base_period`: `"varying"` (default) or `"universal"`. Use `"universal"` for any event study passed to Steps 4-5: every coefficient is then relative to `e = -1`, which is normalized to 0. With `"varying"`, pre-period estimates are period-to-period changes. The overall ATT is the same under both.
+- `est_method`: `"dr"` (doubly robust, default), `"ipw"`, or `"reg"`.
+- `xformla`: covariate formula (e.g., `~ lpop`).
+- `anticipation`: periods of anticipation (default 0).
+- `bstrap = TRUE`, `cband = TRUE`: multiplier bootstrap with simultaneous bands. Call `set.seed()` first; results vary slightly between runs.
+- `clustervars`: one column name (e.g., `"state"`). A vector of two names errors. Clustering needs `bstrap = TRUE`; with `bstrap = FALSE` the standard errors ignore it (with a warning).
+- `allow_unbalanced_panel`: `FALSE` (default) drops every unit with a missing period ("Converting to balanced panel by dropping them"). `TRUE` keeps them but switches to the repeated cross-section estimators (no within-unit differencing), which can be much noisier: with 5% of `mpdta` rows removed at random, the overall ATT is -0.046 (SE 0.015) after dropping the 111 incomplete units and 0.033 (SE 0.044) with `TRUE`. Compare with BJS or Gardner, which use the available observations of every unit.
+- `weightsname`: a column name; weights must be constant within unit.
 
 **`aggte(MP, type, ...)`** -- Aggregate treatment effects
 - `type`: `"simple"` (overall ATT), `"dynamic"` (event study), `"group"`, `"calendar"`
-- `balance_e`: Balance event time across groups
-- `min_e`, `max_e`: Restrict event time window
+- `balance_e`: a number of post-treatment periods (≥ 0). Keeps only cohorts observed for event times 0 to `balance_e`. Negative values error.
+- `min_e`, `max_e`: restrict the event-time window.
 
 **`ggdid(object)`** -- Event study plot
 
 ### Data Preparation
 ```r
-# CS requires gname = 0 for never-treated (not NA)
+# CS needs a numeric (double) cohort column with 0 for never-treated.
+# NA rows are dropped as missing, and an integer column loses never-treated units.
 df$first_treat[is.na(df$first_treat)] <- 0
+df$first_treat <- as.numeric(df$first_treat)
 ```
 
 ### Complete Example
 ```r
 library(did)
-library(ggplot2)
 
 data(mpdta)
 
-# Step 1: Group-time ATTs
+set.seed(20260101)   # the multiplier bootstrap is random
 cs_out <- att_gt(
   yname = "lemp", tname = "year", idname = "countyreal",
   gname = "first.treat", data = mpdta,
-  control_group = "notyettreated",
+  control_group = "nevertreated",   # the default
+  base_period = "universal",        # needed for Steps 4-5
   est_method = "dr", xformla = ~ lpop,
-  bstrap = TRUE, biters = 1000, clustervars = "countyreal")
+  clustervars = "countyreal")
 
-summary(cs_out)
+summary(cs_out)   # includes the Wald pre-test p-value (cs_out$Wpval)
 
-# Step 2: Event study aggregation
+# Event study. With bstrap = TRUE and cband = TRUE the bands are
+# simultaneous: critical value cs_es$crit.val.egt instead of 1.96.
 cs_es <- aggte(cs_out, type = "dynamic")
 summary(cs_es)
-
-# Step 3: Plot
 ggdid(cs_es, title = "Event Study: Callaway & Sant'Anna")
 
-# Step 4: Overall ATT
-cs_overall <- aggte(cs_out, type = "simple")
+cs_overall <- aggte(cs_out, type = "simple")   # -0.0418 with lpop
 summary(cs_overall)
 
-# Step 5: Group-specific effects
 cs_group <- aggte(cs_out, type = "group")
 summary(cs_group)
 ```
 
+Label event-study bands as simultaneous (`cband = TRUE`) or pointwise (`cband = FALSE`) when you report them.
+
 ### With Sampling Weights
 
 ```r
-# CS uses `weightsname` (not `weights`) — must be a column name string
+# `weightsname` takes a column name (constant within unit)
+mpdta$pop_weight <- exp(mpdta$lpop)
 cs_wt <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
                 gname = "first.treat", data = mpdta,
-                control_group = "notyettreated",
-                weightsname = "pop_weight")
+                weightsname = "pop_weight",
+                bstrap = FALSE, cband = FALSE)
+aggte(cs_wt, type = "simple")   # -0.0184 (SE 0.0137)
 ```
 
 ---
@@ -137,122 +176,126 @@ cs_wt <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
 install.packages("fixest")
 ```
 
-If `sunab()` is unavailable, your installed `fixest` is too old for this workflow. Update `fixest` before running Sun-Abraham examples.
+`sunab()` is not an exported function (`fixest::sunab` errors); it is recognized inside `feols()` formulas, with or without `library(fixest)`.
 
 ### Key Functions
 
-**`feols(fml, data, ...)`** with `sunab(cohort, period)` -- Event study estimation
-- `sunab(cohort, period)`: Automatically creates interaction-weighted estimator
-- Fixed effects specified after `|` (e.g., `| unit + time`)
-- `cluster`: Clustering specification (e.g., `~unit`)
+**`feols(fml, data, ...)`** with `sunab(cohort, period, ref.p = -1, bin.rel, ...)` -- interaction-weighted event study
+- Never-treated units need a cohort value outside the observed periods; use `Inf`. `NA` drops the rows (on `mpdta` 1,545 of 2,500), and `0` only works when 0 is not a period.
+- Fixed effects after `|` (e.g., `| unit + time`); `cluster = ~unit`.
+- `coef()` returns event-time effects while `vcov()` is the larger cohort-by-period matrix. Use `aggregate(model, agg = "ATT")` for the overall ATT and `HonestDiD:::sunab_beta_vcv(model)` for matched coefficients and covariance.
 
-**`iplot(model, ...)`** -- Event study coefficient plot
-**`etable(...)`** -- Publication-ready regression tables
+**`iplot(model, ...)`** -- Event study plot; **`etable(...)`** -- regression tables
 
 ### Data Preparation
 ```r
-# sunab() drops rows where first_treat is NA — convert to Inf for never-treated
-df$first_treat[is.na(df$first_treat)] <- Inf
+# Never-treated must be Inf (NA rows are dropped)
+df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf
 ```
 
 ### Complete Example
 ```r
 library(fixest)
+library(did)   # mpdta
 
-data(base_stagg)
+data(mpdta)
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
 
-# Event study with Sun-Abraham
-sa_out <- feols(
-  y ~ sunab(year_treated, year) | id + year,
-  data = base_stagg, cluster = ~id)
-
+sa_out <- feols(lemp ~ sunab(g_sa, year) | countyreal + year,
+                data = mpdta, cluster = ~countyreal)
 summary(sa_out)
 
-# Built-in event study plot
-iplot(sa_out,
-      main = "Event Study: Sun & Abraham",
-      xlab = "Periods Relative to Treatment",
-      ylab = "Treatment Effect")
+iplot(sa_out, main = "Event Study: Sun & Abraham",
+      xlab = "Periods Relative to Treatment", ylab = "Treatment Effect")
 
-# Extract matched beta/sigma for HonestDiD/pretrends
-# WARNING: coef() and vcov() have mismatched dimensions for sunab models.
-# Use sunab_beta_vcv() which returns properly matched beta and sigma.
+# Overall ATT (cohort-size weighted); equals CS with never-treated controls
+aggregate(sa_out, agg = "ATT")   # -0.0400 (SE 0.0118)
+
+# Matched event-time coefficients and covariance for Steps 4-5
 bv    <- HonestDiD:::sunab_beta_vcv(sa_out)
-beta  <- bv$beta
+beta  <- as.numeric(bv$beta)
 sigma <- bv$sigma
+tVec  <- bv$cohorts   # -4 -3 -2 0 1 2 3 (e = -1 is the reference)
 ```
 
 > **Weights**: `feols(..., weights = ~W)` uses formula syntax (not a string).
 
+### No Never-Treated Units
+
+Without never-treated units, use the last-treated cohort G as the control group and drop the periods from G on, when it is treated (Sun & Abraham 2021). This needs at least two cohorts. The MCP does the same and records `control_group = "last_treated_cohort"` and `control_cutoff_period = G`.
+
+```r
+sa_last_cohort_control <- function(df, gname, tname) {
+  cohorts <- sort(unique(df[[gname]][is.finite(df[[gname]])]))
+  if (length(cohorts) < 2) {
+    stop("SA without never-treated units needs at least two cohorts: the last-treated cohort is the control.",
+         call. = FALSE)
+  }
+  G <- max(cohorts)
+  out <- df[df[[tname]] < G, , drop = FALSE]
+  out[[gname]][out[[gname]] == G] <- Inf
+  message(sprintf(
+    "SA: no never-treated units; the last-treated cohort (%s) is the control group and periods >= %s were dropped (Sun & Abraham 2021).",
+    G, G))
+  out
+}
+
+# mpdta without its never-treated counties: 2007 is the control cohort,
+# and only 2003-2006 are kept
+treated_only <- mpdta[mpdta$first.treat > 0, ]
+sa_data <- sa_last_cohort_control(treated_only, "first.treat", "year")
+sa_nt <- feols(lemp ~ sunab(first.treat, year) | countyreal + year,
+               data = sa_data, cluster = ~countyreal)
+aggregate(sa_nt, agg = "ATT")   # -0.0440 (SE 0.0193); event times -3 to 2
+```
+
 ### Warning: Small or Singleton Cohorts
 
-SA becomes unstable when treatment cohorts contain very few units. Symptoms include non-PSD VCOV matrices, standard errors of exactly 0.000, wildly large SEs, and many variables dropped for collinearity.
+SA estimates one coefficient per cohort and relative period, so a cohort with very few units makes those coefficients noisy. Symptoms: a non-PSD VCOV message, standard errors of 0, very large standard errors, collinearity drops.
 
-**Diagnostic check:**
 ```r
-# Check cohort sizes (run before SA estimation)
-cohort_sizes <- table(df$cohort[!duplicated(df$unit_id) & df$cohort > 0 &
-                                 !is.na(df$cohort)])
-cat("Cohort sizes:\n"); print(cohort_sizes)
-small <- names(cohort_sizes[cohort_sizes < 5])
+# Cohort sizes (one row per unit)
+units <- mpdta[!duplicated(mpdta$countyreal), ]
+cohort_sizes <- table(units$g_sa[is.finite(units$g_sa)])
+print(cohort_sizes)   # 2004: 20, 2006: 40, 2007: 131
+small <- names(cohort_sizes)[cohort_sizes < 5]
 if (length(small) > 0) {
-  warning(sprintf("Cohorts with < 5 units: %s\n  SA may be unreliable. Consider:\n  1. Merge small cohorts into neighboring ones\n  2. Drop singleton cohorts\n  3. Use CS (did) instead — more robust to small cohorts",
-                  paste(small, collapse = ", ")))
-}
-```
-
-**Remedies:**
-- **Merge**: Combine small cohorts with the nearest timing cohort
-- **Drop**: Remove singleton cohorts and re-estimate
-- **Switch**: Use CS (`att_gt()`) which handles small cohorts more gracefully via group-time ATT estimation
-
-> **SA instability is driven by T-to-cohort ratio, NOT total number of units.** A dataset with 3,000 counties but only 3 cohorts and 10 time periods has ratio 3.3 — marginal. Adding more units does not help; you need more time periods or fewer cohorts. Rule of thumb: T should be >= 3× treated cohorts. See the T-to-cohort ratio check below.
-
-### Warning: Insufficient Time Periods for SA
-
-SA also fails when there are too few time periods relative to cohorts — the `sunab()` interaction terms become rank-deficient even when cohorts are not small. **Rule of thumb**: T should be >= 3× the number of treated cohorts.
-
-```r
-# Check T-to-cohort ratio before running SA
-n_periods <- length(unique(df$time))
-n_cohorts <- length(unique(df$cohort[df$cohort > 0 & !is.na(df$cohort)]))
-ratio <- n_periods / n_cohorts
-cat(sprintf("Time periods: %d | Treated cohorts: %d | Ratio: %.1f\n",
-            n_periods, n_cohorts, ratio))
-if (ratio < 3) {
   warning(sprintf(
-    "T/cohort ratio (%.1f) < 3. SA likely rank-deficient.\n  Use CS or Gardner instead.",
-    ratio))
+    "Cohorts with < 5 units: %s. Consider dropping them (report it), binning distant event times with sunab(..., bin.rel = ...), or using CS.",
+    paste(small, collapse = ", ")))
 }
 ```
+
+Do not merge a small cohort into a neighbouring one: that assigns the wrong adoption date to its units.
+
+Collinearity drops are also expected when there are no never-treated units and the last-treated cohort is left in the data after it is treated; use [No Never-Treated Units](#no-never-treated-units) instead. They do not depend on a ratio of periods to cohorts; `mpdta` (5 periods, 3 cohorts) runs without any.
 
 ### Warning: Non-Positive-Semi-Definite VCOV
 
-If fixest reports `"The VCOV matrix is not positive semi-definite"`, it has replaced negative eigenvalues with zero. This affects downstream analysis:
-
-- **HonestDiD**: May produce unreliable sensitivity intervals (requires valid covariance)
-- **pretrends**: Power calculations may be distorted
-- **Standard errors**: Some SEs may be exactly 0.000 (from the eigenvalue fix)
+If fixest reports that the VCOV matrix is not positive semi-definite, it has replaced negative eigenvalues with zero. Downstream HonestDiD and pretrends results then rest on a modified matrix.
 
 **Response strategies:**
-1. **Diagnose the cause**: Usually small/singleton cohorts or extreme collinearity. Check `cohort_sizes` above.
-2. **Merge or drop** problematic cohorts (see above)
-3. **Restrict the event window**: `iplot(sa_out, xlim = c(-10, 15))` — long leads from early adopters cause rank-deficiency
-4. **Use heteroskedasticity-robust SEs**: `vcov(sa_out, "hetero")` instead of cluster-robust
-5. **Switch estimator**: CS provides valid SEs even with small cohorts
+1. **Diagnose the cause**: usually tiny cohorts or long leads/lags that only one cohort reaches.
+2. **Drop tiny cohorts** and report it.
+3. **Bin distant event times in estimation**, not just in the plot (`iplot(xlim = )` only changes the figure). `bin.rel` must name relative periods that exist and must be written literally in the formula:
+   ```r
+   sa_bin <- feols(lemp ~ sunab(g_sa, year, bin.rel = list("-3" = c(-4, -3))) |
+                     countyreal + year, data = mpdta, cluster = ~countyreal)
+   aggregate(sa_bin, agg = "ATT")   # -0.0415: binning restricts the model
+   ```
+   Binning assumes equal effects within the bin and changes the other estimates, so report it.
+4. **Switch estimator**: CS estimates each group-time effect separately and is less affected.
+
+Keep cluster-robust standard errors. Heteroskedasticity-robust standard errors make the warning go away but ignore within-unit correlation. In a placebo simulation (300 units, 10 periods, AR(1) errors with ρ = 0.8, no true effect) they rejected the null for the SA aggregate ATT in 9.8% of 500 replications at the 5% level, against 4.8% for clustered errors.
 
 > See `references/did-troubleshooting.md` for the full troubleshooting entry.
 
-### Multiple Specifications
+### Multiple Outcomes
 ```r
-# Compare different outcomes
-multi <- feols(c(y1, y2, y3) ~ sunab(cohort, period) | id + year,
-               data = df, cluster = ~id)
-etable(multi)
-
-# Two-way clustering
-sa_2way <- feols(y ~ sunab(cohort, period) | id + year,
-                 data = df, cluster = ~id + year)
+mpdta$emp <- exp(mpdta$lemp)
+multi <- feols(c(lemp, emp) ~ sunab(g_sa, year) | countyreal + year,
+               data = mpdta, cluster = ~countyreal)
+etable(multi, agg = "ATT")   # one ATT row per outcome
 ```
 
 ---
@@ -266,86 +309,46 @@ install.packages("didimputation")
 
 ### Key Function
 
-**`did_imputation(data, yname, gname, tname, idname, ...)`**
-- `horizon`: Logical, estimate event study effects (default: FALSE)
-- `pretrends`: Vector of pre-treatment periods or TRUE for all
+**`did_imputation(data, yname, gname, tname, idname, first_stage = NULL, wname = NULL, horizon = NULL, pretrends = NULL, cluster_var = NULL)`**
+- Without `horizon`: one static ATT that weights every treated observation equally. Use this as the overall ATT; do not average the event-study coefficients.
+- `horizon = TRUE`: event-study effects.
+- `pretrends`: leads to test, e.g. `TRUE` or `-3:-1`. The leads are estimated relative to the untreated periods that are not listed, so the estimates change with the set requested. Listing a lead that does not exist errors ("Pretrends not found in event_time").
+- Returns a data.table with `term`, `estimate`, `std.error`, `conf.low`, `conf.high`.
 
-### Data Preparation (Critical)
+### Data Preparation
 
-BJS is the most demanding estimator for data preparation. It requires:
-1. A **balanced panel** (all units observed at all times)
-2. Data in **data.table** format
-3. Never-treated coded as `gname = 0` (the package also documents NA); finite future sentinels create artificial event times
-4. Specific column types: idname as integer, tname as integer, gname as numeric, yname as numeric
-
-```r
-library(data.table)
-
-prepare_bjs_data <- function(df, yname, tname, idname, gname) {
-  # Recover only finite sentinels recorded by the Step 1 helper.
-  sentinel <- attr(df, "did_never_treated_sentinels")[[gname]]
-  if (!is.null(sentinel)) {
-    g <- df[[gname]]
-    df[[gname]][!is.na(g) & g == sentinel] <- 0
-  }
-  # 1. Create balanced grid
-  unique_ids   <- sort(unique(df[[idname]]))
-  unique_times <- sort(unique(df[[tname]]))
-  balanced <- expand.grid(
-    temp_id = unique_ids, temp_time = unique_times,
-    stringsAsFactors = FALSE)
-  names(balanced) <- c(idname, tname)
-
-  # 2. Merge with original data
-  merged <- merge(balanced, df, by = c(idname, tname), all.x = TRUE)
-
-  # 3. Convert to data.table (required by didimputation)
-  dt <- data.table::as.data.table(merged)
-
-  # 4. Use the documented never-treated convention
-  g <- dt[[gname]]
-  g[is.na(g) | g == 0 | is.infinite(g)] <- 0
-  dt[[gname]] <- g
-
-  # 5. Coerce column types (all required)
-  dt[[idname]] <- as.integer(dt[[idname]])
-  dt[[tname]]  <- as.integer(dt[[tname]])
-  dt[[gname]]  <- as.numeric(dt[[gname]])
-  dt[[yname]]  <- as.numeric(dt[[yname]])
-
-  dt
-}
-```
+- Accepts a data.frame or data.table; no balanced panel needed.
+- Never-treated: `0` (`NA` and `Inf` give the same result). A finite future sentinel (e.g. 9999) is read as a real cohort and can create artificial event times; recode it with `recode_never_treated()` from Step 1.
+- `gname` and `yname` numeric.
 
 ### Complete Example
 ```r
 library(didimputation)
-library(data.table)
+library(did)   # mpdta
 
-# Prepare data (assuming df has: unit_id, year, outcome, first_treat)
-dt <- prepare_bjs_data(df, yname = "outcome", tname = "year",
-                       idname = "unit_id", gname = "first_treat")
+data(mpdta)
 
-# Static estimation
+# Static ATT
 bjs_static <- did_imputation(
-  data = dt, yname = "outcome", gname = "first_treat",
-  tname = "year", idname = "unit_id")
-print(bjs_static)
+  data = mpdta, yname = "lemp", gname = "first.treat",
+  tname = "year", idname = "countyreal")
+print(bjs_static)   # treat: -0.0477 (SE 0.0132)
 
-# Event study
+# Event study with pre-trend leads
 bjs_es <- did_imputation(
-  data = dt, yname = "outcome", gname = "first_treat",
-  tname = "year", idname = "unit_id",
-  horizon = TRUE, pretrends = -5:-1)
-print(bjs_es)
+  data = mpdta, yname = "lemp", gname = "first.treat",
+  tname = "year", idname = "countyreal",
+  horizon = TRUE, pretrends = TRUE)
+print(bjs_es)   # terms -4, -3, -2, 0, 1, 2, 3
 ```
 
 ### With Sampling Weights
 
 ```r
+mpdta$pop_weight <- exp(mpdta$lpop)
 bjs_wt <- did_imputation(
-  data = dt, yname = "outcome", gname = "first_treat",
-  tname = "year", idname = "unit_id",
+  data = mpdta, yname = "lemp", gname = "first.treat",
+  tname = "year", idname = "countyreal",
   wname = "pop_weight")
 ```
 
@@ -360,69 +363,75 @@ install.packages("did2s")
 
 ### Key Function
 
-**`did2s(data, yname, first_stage, second_stage, treatment, cluster_var, ...)`**
-- `first_stage`: Formula for fixed effects (e.g., `~ 0 | unit + time`)
-- `second_stage`: Treatment specification (e.g., `~ i(treat, ref = FALSE)`)
-- `treatment`: Name of binary treatment indicator (string)
-- `cluster_var`: Clustering variable (string)
-- `bootstrap`, `n_bootstraps`: Bootstrap inference options
+**`did2s(data, yname, first_stage, second_stage, treatment, cluster_var, weights = NULL, bootstrap = FALSE, n_bootstraps = 250, verbose = TRUE)`**
+- `first_stage`: fixed effects and covariates estimated on untreated observations (e.g., `~ 0 | unit + time`).
+- `second_stage`: the treatment terms. `~ i(D, ref = 0)` gives the static ATT; `~ i(rel_time, ref = c(-1, Inf))` gives the event study.
+- `treatment`: name of the 0/1 currently-treated indicator.
 
-### Data Preparation
+### Keep Every Fixed Effect
+
+`did2s()` has no `fixef.rm` argument and its first stage uses fixest's default, which removes fixed effects estimated from a single observation. A unit with one untreated period then disappears: on `mpdta` the whole 2004 cohort is dropped (2,400 rows, ATT -0.0337 instead of -0.0477). Run `did2s()` with `fixef.rm = "none"` and restore the setting afterwards:
+
 ```r
-# Gardner needs an explicit binary treat indicator (handle NAs for never-treated)
-df$treat <- ifelse(!is.na(df$first_treat) & df$first_treat > 0 &
-                   df$year >= df$first_treat, 1, 0)
+did2s_keep_all <- function(...) {
+  previous <- fixest::getFixest_estimation()$fixef.rm
+  fixest::setFixest_estimation(fixef.rm = "none")
+  on.exit(fixest::setFixest_estimation(
+    fixef.rm = if (is.null(previous)) "perfect_fit" else previous), add = TRUE)
+  did2s::did2s(...)
+}
 ```
 
 ### Complete Example
 ```r
 library(did2s)
 library(fixest)
+library(did)   # mpdta
 
-# Create treatment indicator
-df$treat <- ifelse(!is.na(df$first_treat) & df$first_treat > 0 &
-                   df$year >= df$first_treat, 1, 0)
+data(mpdta)
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
 
-# Static estimation
-gardner_static <- did2s(
-  data = df, yname = "outcome",
-  first_stage = ~ 0 | unit_id + year,
-  second_stage = ~ i(treat, ref = FALSE),
-  treatment = "treat", cluster_var = "unit_id")
-summary(gardner_static)
+# Static ATT
+gardner_static <- did2s_keep_all(
+  data = mpdta, yname = "lemp",
+  first_stage = ~ 0 | countyreal + year,
+  second_stage = ~ i(D, ref = 0),
+  treatment = "D", cluster_var = "countyreal", verbose = FALSE)
+summary(gardner_static)   # D::1: -0.0477 (SE 0.0135), 2,500 observations
 
-# Event study (need relative time variable)
-df$rel_time <- ifelse(df$first_treat > 0, df$year - df$first_treat, Inf)
-
-gardner_es <- did2s(
-  data = df, yname = "outcome",
-  first_stage = ~ 0 | unit_id + year,
+# Event study
+mpdta$rel_time <- ifelse(mpdta$first.treat > 0,
+                         mpdta$year - mpdta$first.treat, Inf)
+gardner_es <- did2s_keep_all(
+  data = mpdta, yname = "lemp",
+  first_stage = ~ 0 | countyreal + year,
   second_stage = ~ i(rel_time, ref = c(-1, Inf)),
-  treatment = "treat", cluster_var = "unit_id")
+  treatment = "D", cluster_var = "countyreal", verbose = FALSE)
 
-# Plot using fixest's iplot
-iplot(gardner_es,
-      main = "Event Study: Gardner (did2s)",
-      xlab = "Periods Relative to Treatment",
-      ylab = "Treatment Effect")
+iplot(gardner_es, main = "Event Study: Gardner (did2s)",
+      xlab = "Periods Relative to Treatment", ylab = "Treatment Effect")
 ```
+
+**Pre-period coefficients are not placebo estimates.** The pre-treatment observations of the treated units are in the first stage, so their second-stage residuals are mechanically small; the pre-period coefficients are not comparable to CS or SA placebo estimates. Use a CS or SA event study for the pre-trend power analysis and HonestDiD (Steps 4-5). The MCP warns about this.
 
 ### With Controls and Weights
 ```r
-# Include controls in first stage
-gardner_ctrl <- did2s(
-  data = df, yname = "outcome",
-  first_stage = ~ x1 + x2 | unit_id + year,
-  second_stage = ~ i(treat, ref = FALSE),
-  treatment = "treat", cluster_var = "unit_id")
+# Time-invariant covariates must be interacted with time; on their own they
+# are absorbed by the unit fixed effects and did2s() errors.
+gardner_ctrl <- did2s_keep_all(
+  data = mpdta, yname = "lemp",
+  first_stage = ~ i(year, lpop, ref = 2003) | countyreal + year,
+  second_stage = ~ i(D, ref = 0),
+  treatment = "D", cluster_var = "countyreal", verbose = FALSE)   # -0.0506
 
-# With sampling weights
-gardner_wt <- did2s(
-  data = df, yname = "outcome",
-  first_stage = ~ 0 | unit_id + year,
-  second_stage = ~ i(treat, ref = FALSE),
-  treatment = "treat", cluster_var = "unit_id",
-  weights = "sample_weight")
+# Sampling weights: a column name
+mpdta$pop_weight <- exp(mpdta$lpop)
+gardner_wt <- did2s_keep_all(
+  data = mpdta, yname = "lemp",
+  first_stage = ~ 0 | countyreal + year,
+  second_stage = ~ i(D, ref = 0),
+  treatment = "D", cluster_var = "countyreal",
+  weights = "pop_weight", verbose = FALSE)
 ```
 
 ---
@@ -431,22 +440,22 @@ gardner_wt <- did2s(
 
 ### Installation
 ```r
-install.packages("staggered")  # now on CRAN
+install.packages("staggered")
 ```
 
 ### Key Function
 
-**`staggered(df, i, t, g, y, estimand, ...)`**
-- `i`: Unit identifier (string)
-- `t`: Time variable (string)
-- `g`: First treatment period (string); `Inf` for never-treated
-- `y`: Outcome variable (string)
-- `estimand`: `"simple"`, `"cohort"`, `"calendar"`, or `"eventstudy"`
-- `eventTime`: Vector of event times (for `"eventstudy"`)
+**`staggered(df, i, t, g, y, estimand, eventTime = 0, ...)`**
+- `g`: first treatment period; `Inf` for never-treated. With `0`, never-treated units are read as a cohort treated in period 0 and the estimate is wrong without any error (-0.370 instead of -0.047 on `mpdta`).
+- `estimand`: `"simple"`, `"cohort"`, `"calendar"`, or `"eventstudy"`; `eventTime` sets the event times (negative values give placebo leads).
+- Efficient under **random treatment timing**: adoption dates must be as good as randomly assigned, which is stronger than parallel trends. Use it when the timing is plausibly random (e.g., a staggered rollout by lottery), and compare with CS otherwise.
+- `staggered_cs()` and `staggered_sa()` return the CS (not-yet-treated) and SA estimators with design-based standard errors.
+- No covariates, no clustering argument, no weights. Units with missing periods are dropped with a warning.
+- Pre-period (`eventTime < 0`) estimates are not comparable placebo estimates: they are efficient-weighted contrasts under random timing, not the CS or SA comparisons against the period before treatment. Use a CS or SA event study for Steps 4-5; the MCP warns about this.
 
 ### Data Preparation
 ```r
-# Staggered requires Inf for never-treated (not 0 or NA)
+# staggered requires Inf for never-treated (not 0 or NA)
 df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf
 ```
 
@@ -454,22 +463,19 @@ df$first_treat[is.na(df$first_treat) | df$first_treat == 0] <- Inf
 ```r
 library(staggered)
 library(ggplot2)
+library(did)   # mpdta
 
-# Load sample data
-df <- staggered::pj_officer_level_balanced
+data(mpdta)
+mpdta$g_inf <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
 
-# Simple weighted average
-stag_simple <- staggered(
-  df = df, i = "uid", t = "period",
-  g = "first_trained", y = "complaints",
-  estimand = "simple")
-print(stag_simple)
+stag_simple <- staggered(df = mpdta, i = "countyreal", t = "year",
+                         g = "g_inf", y = "lemp", estimand = "simple")
+print(stag_simple)   # -0.0471 (SE 0.0116)
 
-# Event study
-stag_es <- staggered(
-  df = df, i = "uid", t = "period",
-  g = "first_trained", y = "complaints",
-  estimand = "eventstudy", eventTime = 0:12)
+# Event study with placebo leads
+stag_es <- staggered(df = mpdta, i = "countyreal", t = "year",
+                     g = "g_inf", y = "lemp",
+                     estimand = "eventstudy", eventTime = -3:3)
 
 ggplot(stag_es, aes(x = eventTime, y = estimate)) +
   geom_pointrange(aes(ymin = estimate - 1.96 * se,
@@ -479,64 +485,63 @@ ggplot(stag_es, aes(x = eventTime, y = estimate)) +
        x = "Periods Since Treatment", y = "Effect") +
   theme_minimal()
 
-# Compare different estimands
+# Other estimands
 for (est in c("simple", "cohort", "calendar")) {
-  result <- staggered(df = df, i = "uid", t = "period",
-                      g = "first_trained", y = "complaints",
-                      estimand = est)
+  result <- staggered(df = mpdta, i = "countyreal", t = "year",
+                      g = "g_inf", y = "lemp", estimand = est)
   cat(sprintf("%s: estimate = %.4f (SE = %.4f)\n",
               est, result$estimate, result$se))
 }
+
+# CS and SA estimators with design-based standard errors
+staggered_cs(df = mpdta, i = "countyreal", t = "year",
+             g = "g_inf", y = "lemp", estimand = "simple")   # -0.0398
 ```
 
-> **Weights**: `staggered()` does not support sampling weights. If population weighting is needed, use CS (`weightsname`) or Gardner (`weights`).
+The package's own example data is `staggered::pj_officer_level_balanced`.
 
 ## Restricting Event Study Windows
 
-With early adopters or long panels, default event studies can span 30+ periods with unreliable extreme leads/lags. Restrict the window for each estimator:
+With early adopters or long panels, event studies can span many periods whose extreme leads and lags rest on one or two cohorts. Choose the window before looking at the estimates (for example, the event times reached by most cohorts), and report the full-window results as well.
 
-**SA (fixest):** Restrict the plot window (coefficients are still estimated for all periods):
+**SA (fixest):** `iplot(sa_out, xlim = c(-10, 15))` only trims the plot. To change the estimates, bin distant periods with `sunab(..., bin.rel = )` (see the non-PSD section above).
+
+**CS (did):** `min_e` / `max_e` in `aggte()`:
 ```r
-iplot(sa_out, xlim = c(-10, 15))
+cs_es_win <- aggte(cs_out, type = "dynamic", min_e = -3, max_e = 2)
+ggdid(cs_es_win)
 ```
 
-**CS (did):** Use `min_e` / `max_e` in `aggte()` to restrict aggregation:
+**Gardner (did2s):** set out-of-window relative times of treated units to `NA`, which drops those rows from the second stage. Do not set them to `Inf`: that pools treated observations into the reference group and biases every coefficient.
 ```r
-cs_es <- aggte(cs_out, type = "dynamic", min_e = -10, max_e = 15)
-ggdid(cs_es)
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
+mpdta$rel_win <- ifelse(mpdta$first.treat > 0,
+                        mpdta$year - mpdta$first.treat, Inf)
+out_of_window <- is.finite(mpdta$rel_win) &
+  (mpdta$rel_win < -3 | mpdta$rel_win > 2)
+mpdta$rel_win[out_of_window] <- NA
+gardner_win <- did2s_keep_all(
+  data = mpdta, yname = "lemp",
+  first_stage = ~ 0 | countyreal + year,
+  second_stage = ~ i(rel_win, ref = c(-1, Inf)),
+  treatment = "D", cluster_var = "countyreal", verbose = FALSE)
 ```
-
-**Gardner (did2s):** Recode extreme relative times to `Inf` before estimation so they are absorbed into the reference category:
-```r
-df$rel_time <- ifelse(df$first_treat > 0, df$year - df$first_treat, Inf)
-df$rel_time[df$rel_time < -10 | df$rel_time > 15] <- Inf
-gardner_es <- did2s(
-  data = df, yname = "outcome",
-  first_stage = ~ 0 | unit_id + year,
-  second_stage = ~ i(rel_time, ref = c(-1, Inf)),
-  treatment = "treat", cluster_var = "unit_id")
-```
-
-> **Rule of thumb**: Set the window to cover the range where most cohorts have data. Periods with only one or two cohorts contributing produce noisy estimates.
 
 ---
 
 ## Compositional Effects in CS Dynamic Aggregation
 
-When `aggte(type = "dynamic")` produces an event study, it averages group-time ATTs across all cohorts observed at each event time. The **composition of contributing cohorts changes across event times**: at extreme leads, only late adopters contribute, while near the treatment date, all cohorts contribute. This compositional shift can produce spurious significant pre-trends at long leads, inflate F-tests, distort power analysis (Step 4), and inflate HonestDiD's baseline violation (Step 5).
+`aggte(type = "dynamic")` averages group-time ATTs over the cohorts observed at each event time. The set of cohorts changes with event time: only late adopters reach long leads, only early adopters reach long lags. Estimates at those event times rest on few cohorts, are noisier, and can differ because different cohorts contribute.
 
 ### Diagnosing Composition
 
 ```r
 diagnose_composition <- function(cs_out) {
-  # cs_out: output from att_gt()
   gt <- data.frame(group = cs_out$group, t = cs_out$t)
-  gt$e <- gt$t - gt$group  # event time
-
+  gt$e <- gt$t - gt$group
   event_times <- sort(unique(gt$e))
-  cat("Event Time | # Cohorts | Cohorts Contributing\n")
-  cat("-----------|-----------|---------------------\n")
   thin <- integer()
+  cat("Event Time | # Cohorts | Cohorts Contributing\n")
   for (e in event_times) {
     cohorts <- sort(unique(gt$group[gt$e == e]))
     flag <- if (length(cohorts) <= 2) " <-- THIN" else ""
@@ -545,320 +550,314 @@ diagnose_composition <- function(cs_out) {
     if (length(cohorts) <= 2) thin <- c(thin, e)
   }
   if (length(thin) > 0) {
-    cat(sprintf("\nWARNING: %d event times have <= 2 cohorts contributing.\n",
-                length(thin)))
-    cat("Estimates at these event times are dominated by 1-2 cohorts and may be noisy.\n")
-    cat("Downstream consequences:\n")
-    cat("  - F-tests (Step 4) may reject due to compositional artifacts, not real violations\n")
-    cat("  - Power analysis (Step 4) is distorted by noisy long-lead estimates\n")
-    cat("  - HonestDiD (Step 5) baseline violation is inflated by thin-period noise\n")
+    cat(sprintf("\n%d event times rest on <= 2 cohorts.\n", length(thin)))
+    cat("Report how many cohorts each estimate uses; pre-tests and HonestDiD\n")
+    cat("bounds that use these event times inherit their noise.\n")
   }
   invisible(list(event_times = event_times, thin = thin))
 }
+
+diagnose_composition(cs_out)
 ```
 
-### Remedy 1: Balanced Composition with `balance_e`
+### Option 1: Balanced Composition with `balance_e`
 
-Use `balance_e` to restrict the event study to event times where all included cohorts contribute. This ensures stable composition but **drops cohorts that don't span the full window**:
+`balance_e = k` keeps only cohorts observed for event times 0 to `k`, so the post-treatment estimates up to `k` use the same cohorts. Leads can still vary in composition.
 
 ```r
-# Only include event times where the composition is constant
-cs_es_bal <- aggte(cs_out, type = "dynamic", balance_e = -5)
-ggdid(cs_es_bal, title = "Balanced Composition (balance_e = -5)")
+cs_es_bal <- aggte(cs_out, type = "dynamic", balance_e = 1)
+ggdid(cs_es_bal, title = "Balanced Composition (balance_e = 1)")
 ```
 
-> **Tradeoff**: `balance_e = X` drops cohorts with fewer than `|X|` pre-treatment periods. With very different adoption dates, this can exclude most late adopters. Check how many cohorts remain.
+> **Tradeoff**: on `mpdta`, `balance_e = 1` drops the 2007 cohort (one post period), which holds 131 of the 191 treated counties. Check how many cohorts remain.
 
-### Remedy 2: Restrict Event Window with `min_e` / `max_e`
+### Option 2: Restrict the Window with `min_e` / `max_e`
 
-A lighter-touch approach: keep all cohorts but truncate the event study to the range where most cohorts have data (see "Restricting Event Study Windows" above):
-
-```r
-cs_es_trim <- aggte(cs_out, type = "dynamic", min_e = -5, max_e = 5)
-ggdid(cs_es_trim, title = "Trimmed Window (min_e=-5, max_e=5)")
-```
+Keep all cohorts but report only event times that most cohorts reach (see [Restricting Event Study Windows](#restricting-event-study-windows)).
 
 ### Decision Tree: Significant Pre-Trends at Long Leads
 
 ```
 Pre-trends significant?
-├─ All pre-periods significant → PT likely violated. Use HonestDiD conservatively.
-├─ Only long leads significant → Run diagnose_composition().
-│   ├─ Those leads are THIN (1-2 cohorts)
-│   │   → Compositional artifact. Restrict window with min_e/max_e or balance_e.
-│   │     Run F-test and HonestDiD on restricted window (Steps 4-5).
-│   │     Report both full and restricted results.
-│   └─ Composition is stable at those leads
-│       → Genuine concern. Report both analyses, discuss credibility.
-└─ None significant → Check power (Step 4). Proceed to HonestDiD (Step 5).
+├─ Several leads, including those near treatment → PT likely violated.
+│   Report it; Step 5 (HonestDiD) bounds the consequences.
+├─ Only long leads → run diagnose_composition().
+│   ├─ Those leads rest on 1-2 cohorts
+│   │   → Report the full-window result. Show a pre-specified shorter
+│   │     window as a robustness check, and say that the long-lead
+│   │     estimates come from few cohorts. Do not drop leads because
+│   │     they are significant.
+│   └─ Composition is stable → genuine concern; report and discuss.
+└─ None significant → check power (Step 4); then Step 5.
 ```
 
 ---
 
 ## Multi-Estimator Comparison Template
 
-Run multiple estimators on the same dataset and compare results:
+Compare overall ATTs from each package's own aggregation, with matched comparison groups. CS uses never-treated controls so that it matches SA. `did2s_keep_all()` comes from [Section 4](#4-gardner-two-stage-did2s) and `drop_always_treated()` from [Before Any Estimator](#before-any-estimator-drop-always-treated-units).
 
 ```r
-run_did_comparison <- function(df, yname, tname, idname, gname) {
-
-  results <- data.frame(Method = character(), ATT = numeric(),
-                        SE = numeric(), stringsAsFactors = FALSE)
-
-  # 1. Callaway-Sant'Anna
-  tryCatch({
-    df_cs <- df; df_cs[[gname]][is.na(df_cs[[gname]])] <- 0
-    cs <- did::att_gt(yname = yname, tname = tname, idname = idname,
-                      gname = gname, data = df_cs,
-                      control_group = "notyettreated")
-    cs_agg <- did::aggte(cs, type = "simple")
-    results <- rbind(results,
-      data.frame(Method = "CS", ATT = cs_agg$overall.att,
-                 SE = cs_agg$overall.se))
-  }, error = function(e) message("CS failed: ", e$message))
-
-  # 2. Sun-Abraham
-  tryCatch({
-    sa <- fixest::feols(
-      as.formula(paste(yname, "~ sunab(", gname, ",", tname, ") |",
-                       idname, "+", tname)),
-      data = df, cluster = as.formula(paste("~", idname)))
-    beta_sa <- coef(sa)
-    # Average post-treatment coefficients
-    tVec_sa <- as.numeric(gsub(".*::", "", names(beta_sa)))
-    post_idx <- which(tVec_sa >= 0)
-    results <- rbind(results,
-      data.frame(Method = "SA", ATT = mean(beta_sa[post_idx]),
-                 SE = NA))
-  }, error = function(e) message("SA failed: ", e$message))
-
-  # 3. Staggered
-  tryCatch({
-    df_stag <- df
-    df_stag[[gname]][is.na(df_stag[[gname]]) | df_stag[[gname]] == 0] <- Inf
-    stag <- staggered::staggered(
-      df = df_stag, i = idname, t = tname,
-      g = gname, y = yname, estimand = "simple")
-    results <- rbind(results,
-      data.frame(Method = "Staggered", ATT = stag$estimate, SE = stag$se))
-  }, error = function(e) message("Staggered failed: ", e$message))
-
-  results
+prep_comparison_data <- function(df, yname, tname, idname, gname, cluster = idname) {
+  g <- as.numeric(df[[gname]])
+  never <- is.na(g) | g == 0 | is.infinite(g)
+  data.frame(
+    y = as.numeric(df[[yname]]), time = as.numeric(df[[tname]]),
+    unit = as.numeric(factor(df[[idname]])),
+    cl = as.numeric(factor(df[[cluster]])),
+    g0 = ifelse(never, 0, g), ginf = ifelse(never, Inf, g),
+    D = as.integer(!never & df[[tname]] >= g))
 }
+
+comparison_estimators <- list(
+  "CS (never-treated)" = function(d) {
+    cs <- did::att_gt("y", "time", "unit", "g0", data = d,
+                      control_group = "nevertreated", clustervars = "cl")
+    a <- did::aggte(cs, type = "simple")
+    c(a$overall.att, a$overall.se)
+  },
+  "SA (aggregate ATT)" = function(d) {
+    m <- fixest::feols(y ~ sunab(ginf, time) | unit + time, data = d,
+                       cluster = ~cl)
+    a <- aggregate(m, agg = "ATT")
+    c(a[1, 1], a[1, 2])
+  },
+  "BJS (static)" = function(d) {
+    r <- didimputation::did_imputation(data = d, yname = "y", gname = "g0",
+                                       tname = "time", idname = "unit",
+                                       cluster_var = "cl")
+    c(r$estimate[1], r$std.error[1])
+  },
+  "Gardner (static)" = function(d) {
+    m <- did2s_keep_all(data = d, yname = "y",
+                        first_stage = ~ 0 | unit + time,
+                        second_stage = ~ i(D, ref = 0), treatment = "D",
+                        cluster_var = "cl", verbose = FALSE)
+    c(unname(coef(m)[1]), unname(fixest::se(m)[1]))
+  },
+  "staggered (simple)" = function(d) {
+    r <- staggered::staggered(df = d, i = "unit", t = "time", g = "ginf",
+                              y = "y", estimand = "simple")
+    c(r$estimate, r$se)
+  })
+
+run_did_comparison <- function(df, yname, tname, idname, gname,
+                               cluster = idname, seed = 20260101) {
+  df <- drop_always_treated(df, idname, tname, gname)
+  d <- prep_comparison_data(df, yname, tname, idname, gname, cluster)
+  set.seed(seed)   # CS bootstrap
+  rows <- lapply(names(comparison_estimators), function(m) {
+    est <- tryCatch(comparison_estimators[[m]](d), error = function(e) {
+      message(m, " failed: ", conditionMessage(e))
+      c(NA_real_, NA_real_)
+    })
+    data.frame(Method = m, ATT = est[1], SE = est[2])
+  })
+  do.call(rbind, rows)
+}
+
+results <- run_did_comparison(mpdta, "lemp", "year", "countyreal", "first.treat")
+print(results)
+# CS -0.0400, SA -0.0400, BJS -0.0477, Gardner -0.0477, staggered -0.0471
 ```
+
+Pairs that estimate the same quantity should agree closely: CS (never-treated) with SA, and BJS with Gardner. A large gap within a pair points to different samples or codings, not to heterogeneity.
 
 ### Interpreting Multi-Estimator Comparison
 
-After running `run_did_comparison()`, check for large discrepancies:
-
 ```r
 interpret_comparison <- function(results) {
-  if (nrow(results) < 2) {
-    cat("Only one estimator succeeded. Cannot compare.\n")
+  ok <- results[is.finite(results$ATT), ]
+  if (nrow(ok) < 2) {
+    cat("Fewer than two estimators succeeded. Cannot compare.\n")
     return(invisible(NULL))
   }
-  atts <- results$ATT
-  range_att <- diff(range(atts))
-  mean_att <- mean(atts)
-  cv <- if (abs(mean_att) > 0) range_att / abs(mean_att) else Inf
-
-  cat(sprintf("ATT range: [%.4f, %.4f] (spread: %.4f)\n",
-              min(atts), max(atts), range_att))
-  if (cv > 0.5) {
-    cat("WARNING: Large discrepancy (>50% of mean). Investigate:\n")
-    cat("  - Different control groups or weighting schemes\n")
-    cat("  - Small/singleton cohorts destabilizing some estimators\n")
-    cat("  - Panel imbalance affecting BJS\n")
-  } else if (cv > 0.2) {
-    cat("CAUTION: Moderate discrepancy. Report all estimates.\n")
+  spread <- diff(range(ok$ATT))
+  cv <- if (mean(ok$ATT) != 0) spread / abs(mean(ok$ATT)) else Inf
+  spread_in_se <- spread / median(ok$SE, na.rm = TRUE)
+  cat(sprintf("ATT range: [%.4f, %.4f]; spread = %.2f x |mean| = %.2f median SEs\n",
+              min(ok$ATT), max(ok$ATT), cv, spread_in_se))
+  if (cv < 0.2) {
+    cat("Consistent across estimators (cv < 0.2).\n")
+  } else if (spread_in_se < 1) {
+    cat("Spread is large relative to the mean but smaller than one standard error:\n")
+    cat("  the estimators are not distinguishable. Report all estimates.\n")
   } else {
-    cat("Results are consistent across estimators.\n")
+    cat("Estimators disagree. Check matched pairs first (CS-NT vs SA, BJS vs Gardner),\n")
+    cat("  then the estimands: CS/SA weight cohorts by size, BJS/Gardner weight\n")
+    cat("  treated observations equally, staggered assumes random timing.\n")
   }
-
-  # Check for sign disagreement with all insignificant estimates
-  ses <- results$SE
-  has_se <- !is.na(ses) & ses > 0
-  if (sum(has_se) >= 2) {
-    sig <- abs(atts[has_se]) / ses[has_se] > 1.96
-    if (!any(sig) && length(unique(sign(atts))) > 1) {
-      cat("NOTE: All estimates are insignificant AND disagree in sign.\n")
-      cat("  The data cannot distinguish the direction of the effect.\n")
-      cat("  Do NOT interpret the sign. Focus on confidence intervals\n")
-      cat("  and power analysis (Step 4) to assess informativeness.\n")
-    }
+  sig <- abs(ok$ATT) / ok$SE > 1.96
+  if (!any(sig, na.rm = TRUE) && length(unique(sign(ok$ATT))) > 1) {
+    cat("NOTE: all estimates are insignificant and disagree in sign.\n")
+    cat("  Do not interpret the sign; report confidence intervals.\n")
   }
+  invisible(list(cv = cv, spread_in_se = spread_in_se))
 }
+
+interpret_comparison(results)   # mpdta: cv 0.17, consistent
 ```
 
 ### Diagnosing SA Ran But Is Biased
 
-When SA produces results without errors but disagrees with CS/Gardner, the issue is usually estimation instability rather than genuine treatment effect heterogeneity. Use this diagnostic:
+Without covariates, CS with never-treated controls and the SA aggregate estimate the same quantity and agree on a balanced panel (both -0.03995 on `mpdta`). When they differ, check the SA fit:
 
 ```r
-diagnose_sa_reliability <- function(sa_model, cs_overall_att) {
-  # NOTE: vcov() returns the disaggregated (cohort x period) VCOV, which is
-  # larger than coef() (aggregated event-time). This is intentional here —
-  # we check the raw VCOV for problems. For downstream analysis (HonestDiD,
-  # pretrends), use HonestDiD:::sunab_beta_vcv() instead.
-  sigma <- vcov(sa_model)
-  beta  <- coef(sa_model)
+diagnose_sa_reliability <- function(sa_model, cs_nt_att) {
   issues <- character()
-
-  # 1. VCOV positive semi-definiteness
-  eig <- eigen(sigma, symmetric = TRUE, only.values = TRUE)$values
-  if (any(eig <= 0)) issues <- c(issues, "Non-PSD VCOV (negative eigenvalues)")
-
-  # 2. Zero standard errors
-  se <- sqrt(diag(sigma))
-  n_zero <- sum(se < 1e-10)
+  # The full cohort-by-period VCOV (larger than coef()) is checked here
+  eig <- eigen(vcov(sa_model), symmetric = TRUE, only.values = TRUE)$values
+  if (any(eig < -1e-10)) issues <- c(issues, "Non-PSD VCOV (negative eigenvalues)")
+  n_zero <- sum(sqrt(pmax(diag(vcov(sa_model)), 0)) < 1e-10)
   if (n_zero > 0) issues <- c(issues, sprintf("%d zero SEs (collinearity)", n_zero))
-
-  # 3. ATT divergence from CS
-  tVec <- as.numeric(gsub(".*::", "", names(beta)))
-  post_att <- mean(beta[tVec >= 0])
-  divergence <- abs(post_att - cs_overall_att) / abs(cs_overall_att)
-  if (divergence > 0.3) {
-    issues <- c(issues, sprintf("ATT diverges from CS by %.0f%%", divergence * 100))
+  if (length(sa_model$collin.var) > 0) {
+    issues <- c(issues, sprintf("%d terms dropped for collinearity",
+                                length(sa_model$collin.var)))
   }
-
-  # Verdict
+  sa_att <- aggregate(sa_model, agg = "ATT")[1, 1]
+  gap <- abs(sa_att - cs_nt_att) / abs(cs_nt_att)
+  if (gap > 0.1) {
+    issues <- c(issues, sprintf(
+      "SA aggregate differs from CS (never-treated) by %.0f%%: compare samples and never-treated coding",
+      100 * gap))
+  }
   cat("SA Reliability Diagnostic:\n")
-  if (length(issues) == 0) {
-    cat("  VERDICT: RELIABLE — VCOV is clean, SEs are valid, ATT agrees with CS.\n")
-  } else if (length(issues) == 1 && divergence <= 0.3) {
-    cat(sprintf("  VERDICT: INVESTIGATE — %s\n", issues[1]))
-  } else {
-    cat("  VERDICT: UNRELIABLE — Multiple red flags:\n")
-    for (iss in issues) cat(sprintf("    - %s\n", iss))
-    cat("  Prefer CS or Gardner for this dataset.\n")
-  }
-  invisible(list(issues = issues, sa_att = post_att, divergence = divergence))
+  if (length(issues) == 0) cat("  No issues found.\n")
+  for (iss in issues) cat(sprintf("  - %s\n", iss))
+  invisible(list(issues = issues, sa_att = sa_att, gap = gap))
 }
+
+# aggregate() re-reads the data the SA model was fitted on, so that data
+# frame must still contain g_sa (re-create it if mpdta was reloaded)
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
+diagnose_sa_reliability(sa_out, cs_nt_att = -0.03995)
 ```
 
-> **Key insight**: SA disagreement with clean diagnostics (low forbidden weight, no VCOV issues in CS) usually signals SA estimation instability, not genuine heterogeneity. When SA is UNRELIABLE, report CS and Gardner estimates and note that SA was unstable.
+Common causes of a gap: never-treated coded `NA` in SA (rows dropped), covariates in one model only, CS with not-yet-treated controls, or dropped collinear terms.
 
 ### Estimator Failure / Fallback Decision Tree
-
-When an estimator fails or produces unreliable results, use this decision tree:
 
 ```
 Estimator failed or unreliable?
 │
-├─ CS failed
-│   ├─ "No valid groups" → Check gname coding (must be 0 for never-treated)
-│   ├─ "Singular matrix" → Too few control units; use control_group = "notyettreated"
+├─ CS failed or gave odd results
+│   ├─ "gname ... is not numeric" → as.numeric(); 0 for never-treated
+│   ├─ Fewer units than expected → unbalanced panel; BJS/Gardner, or allow_unbalanced_panel = TRUE (noisier)
+│   ├─ Never-treated coded NA → recode to 0 (NA rows are dropped)
+│   ├─ Few never-treated units → control_group = "notyettreated"
 │   └─ Fallback: SA or Gardner
 │
 ├─ SA failed / non-PSD VCOV
-│   ├─ Small/singleton cohorts? → Merge cohorts or drop singletons
-│   ├─ Too many collinear terms? → Restrict event window
-│   └─ Fallback: CS (most robust to small cohorts)
+│   ├─ Tiny cohorts → drop them (report) or bin with sunab(bin.rel = )
+│   ├─ No never-treated units → last-treated cohort as control, drop periods >= its adoption
+│   └─ Fallback: CS
 │
 ├─ BJS failed
-│   ├─ Unbalanced panel? → Balance first (prepare_bjs_data) or skip BJS
-│   ├─ "data must be data.table" → Convert with as.data.table()
-│   └─ Fallback: CS or SA
+│   ├─ "Pretrends not found in event_time" → request only existing leads
+│   ├─ Error with a time-invariant covariate → use i(year, x, ref = first_year)
+│   └─ Fallback: Gardner (same estimand) or CS
 │
-├─ Gardner failed
-│   ├─ Missing treat column? → Create: treat = (time >= gname & gname > 0)
-│   ├─ Convergence issues? → Simplify first_stage formula
-│   └─ Fallback: CS or SA
+├─ Gardner failed or dropped rows
+│   ├─ nobs() smaller than the data → run with fixef.rm = "none" (did2s_keep_all)
+│   ├─ Missing treatment column → D = as.integer(g > 0 & time >= g)
+│   └─ Fallback: BJS (same estimand) or CS
 │
-└─ Multiple estimators disagree substantially
-    ├─ Check if the disagreement is driven by one outlier estimator
-    ├─ Report the range and discuss possible causes
-    └─ Prefer CS for transparency, SA for speed, BJS for efficiency
+└─ Estimators disagree substantially
+    ├─ Compare matched pairs first (CS-NT vs SA, BJS vs Gardner)
+    ├─ Report the range and the estimands
+    └─ Keep the primary estimator chosen before seeing results
 ```
 
-> **Key insight**: Estimator failure is often informative about data structure (small cohorts, panel gaps, collinearity). Diagnose the failure before switching estimators.
+> Estimator failure is often informative about data structure (small cohorts, panel gaps, collinearity). Diagnose the failure before switching estimators.
 
 ---
 
 ## Common Pitfalls
 
-1. **Forgetting to recode never-treated**: Each estimator has a different convention (0, NA, Inf)
-2. **Unbalanced panels with BJS**: `didimputation` will fail silently or give wrong results
-3. **Missing treatment indicator for Gardner**: `did2s` needs an explicit 0/1 `treat` column
-4. **Wrong clustering**: Always cluster at the treatment assignment level
-5. **Confusing `gname` with `treat`**: `gname` is the timing variable (when treatment starts); `treat` is a 0/1 indicator for whether the unit-time is treated
-6. **Finite never-treated gname for BJS**: Normalize known never-treated units to zero. A finite future sentinel creates artificial event times, even when it lies beyond the observed sample.
-7. **Small/singleton cohorts with SA**: Cohorts with < 5 units cause non-PSD VCOV, zero SEs, and collinearity drops. Check cohort sizes before running SA.
-8. **Non-PSD VCOV from fixest**: Downstream HonestDiD/pretrends require valid covariance. If fixest "fixes" the VCOV, results are unreliable. Merge cohorts or switch to CS.
-9. **Unrestricted event windows with early adopters**: Default event studies include all leads/lags, producing 30+ period plots dominated by noise. Restrict windows to where data is dense.
-10. **Clustering at the wrong level**: If treatment is assigned at the state level but units are counties, you must cluster at the state level. See the "Clustering Standard Errors" section below.
+1. **Wrong never-treated coding**: `0` for `did`/`didimputation`, `Inf` for `sunab`/`staggered`. `NA` is dropped by `did` and `sunab`; `0` breaks `staggered` silently.
+2. **Unbalanced panels with CS**: `att_gt()` drops every unit with a gap (5% missing rows removed 111 of 500 `mpdta` units). `allow_unbalanced_panel = TRUE` keeps them but uses noisier repeated cross-section estimators (SE 0.044 instead of 0.015 there).
+3. **Missing treatment indicator for Gardner**: `did2s` needs an explicit 0/1 column; `mpdta$treat` is an ever-treated flag, not this indicator.
+4. **did2s dropping units**: run it with `fixef.rm = "none"` ([Section 4](#keep-every-fixed-effect)).
+5. **Confusing `gname` with treatment**: `gname` is the adoption period; the treatment indicator is 0/1 by unit-period.
+6. **Finite never-treated sentinels**: normalize known never-treated units (e.g. 9999) before estimation.
+7. **Small/singleton cohorts with SA**: check cohort sizes; drop or bin, do not merge.
+8. **Non-PSD VCOV from fixest**: keep clustered standard errors; drop tiny cohorts or bin distant periods.
+9. **Varying base period in Steps 4-5**: use `base_period = "universal"` for CS event studies passed to pretrends or HonestDiD (the MCP refuses varying-base event studies there). Use CS or SA, not did2s or staggered, for the pre-period coefficients.
+10. **Time-invariant covariates next to unit fixed effects**: SA drops them, BJS and Gardner error. Interact with time.
+11. **Comparing different estimands**: compare package aggregations, never an unweighted mean of event-time coefficients.
+12. **Clustering at the wrong level**: cluster at the level of treatment assignment ([Clustering](#clustering-standard-errors)).
+13. **Always-treated units**: drop units first treated at or before the first period before every estimator ([Before Any Estimator](#before-any-estimator-drop-always-treated-units)).
 
 ---
 
 ## Clustering Standard Errors
 
+This is the single clustering table for the skill; other guides link here.
+
 ### Principle
 
-Cluster standard errors at the **level of treatment assignment**, not the level of observation. If a policy is implemented at the state level but your data are at the county level, cluster at the state level. This accounts for the within-cluster correlation induced by a common treatment shock.
+Cluster at the **level of treatment assignment**, not the level of observation. If a policy is set by states and the data are counties, cluster by state: counties in a state share the assignment and its shocks.
 
 ### Per-Estimator Clustering Syntax
 
-| Estimator | Parameter | Syntax Example |
-|-----------|-----------|----------------|
-| CS (`did`) | `clustervars` | `att_gt(..., clustervars = "state_id")` |
-| SA (`fixest`) | `cluster` | `feols(..., cluster = ~state_id)` |
-| BJS (`didimputation`) | `cluster_var` | `did_imputation(..., cluster_var = "state_id")` |
-| Gardner (`did2s`) | `cluster_var` | `did2s(..., cluster_var = "state_id")` |
-| Staggered | — | No explicit clustering parameter; uses analytical SEs |
+| Estimator | Argument | Example | Notes |
+|-----------|----------|---------|-------|
+| CS (`did`) | `clustervars` | `att_gt(..., clustervars = "state")` | One column name. Needs `bstrap = TRUE` in `did` 2.3.0; with `bstrap = FALSE` clustering is ignored (warning). |
+| SA (`fixest`) | `cluster` | `feols(..., cluster = ~state)` | Formula; `~state + year` gives two-way clustering. |
+| BJS (`didimputation`) | `cluster_var` | `did_imputation(..., cluster_var = "state")` | Defaults to `idname`. |
+| Gardner (`did2s`) | `cluster_var` | `did2s(..., cluster_var = "state")` | Required argument. |
+| `staggered` | — | — | Design-based standard errors; no clustering argument. |
 
-> **CS note**: The `clustervars` parameter accepts a character vector of variable names (e.g., `clustervars = "state_id"`), not a formula. This differs from fixest's `cluster = ~state_id` formula syntax.
+**CS covariance for Steps 4-5.** `aggte()` returns standard errors but no covariance matrix. Build it from the influence function. When clustering above the unit, follow `did`'s clustered bootstrap: average the influence function within each cluster and divide by G², the squared number of clusters. `cs_out$DIDparams$cluster_vector` holds one cluster per unit, in the row order of the influence function:
+
+```r
+cs_event_vcov <- function(cs_es, cluster = NULL) {
+  inf <- cs_es$inf.function$dynamic.inf.func.e   # one row per unit
+  if (is.null(cluster)) return(crossprod(inf) / nrow(inf)^2)
+  means <- rowsum(inf, cluster) / as.vector(rowsum(rep(1, nrow(inf)), cluster))
+  crossprod(means) / nrow(means)^2               # G = nrow(means)
+}
+
+# Cluster only if att_gt() ran with a coarser clustervars and bstrap = TRUE;
+# with bstrap = FALSE, did ignored the cluster variable
+cl <- cs_out$DIDparams$cluster_vector
+use_cluster <- isTRUE(cs_out$DIDparams$bstrap) && length(unique(cl)) < length(cl)
+V <- cs_event_vcov(cs_es, cluster = if (use_cluster) cl)
+```
+
+With 20 clusters of 1 to 258 counties on `mpdta`, these standard errors were within about 7% of `did`'s clustered bootstrap standard errors (20,000 draws); summing instead of averaging within clusters gave 47-80% of them. With `bstrap = FALSE`, `did` ignores a cluster variable coarser than the unit (with a warning), so the unit-level covariance is the right one; the MCP then reports `vcov_source = "influence_function_unit_level"`.
 
 ### Few-Cluster Problem
 
-When the number of treated clusters is small, cluster-robust standard errors can be severely biased (typically too small):
+With few treated clusters, cluster-robust standard errors are too small. Rules of thumb:
 
 | Treated Clusters | Reliability | Action |
 |-----------------|-------------|--------|
-| >= 50 | Reliable | Standard cluster-robust SEs are trustworthy |
-| 30 - 50 | Moderate | Generally OK; consider wild cluster bootstrap for verification |
-| 10 - 30 | Caution | Cluster-robust SEs may be anti-conservative; use wild cluster bootstrap |
-| < 10 | Unreliable | Aggregate to the treatment level before estimation, or use randomization inference |
+| >= 50 | Reliable | Cluster-robust standard errors |
+| 30 - 50 | Moderate | Generally fine; check with a wild cluster bootstrap if available |
+| 10 - 30 | Caution | Cluster-robust SEs may over-reject; use a wild cluster bootstrap or randomization inference |
+| < 10 | Unreliable | Aggregate to the assignment level, use randomization inference, or treat common shocks as a parallel-trends violation and bound them with HonestDiD |
 
 ### Wild Cluster Bootstrap
 
-When cluster count is between 10 and 50, supplement cluster-robust SEs with wild cluster bootstrap:
-
-```r
-library(fwildclusterboot)
-
-# After running SA estimation with state-level clustering:
-sa_model <- feols(outcome ~ sunab(first_treat, year) | county_id + year,
-                  data = df, cluster = ~state_id)
-
-# Wild cluster bootstrap test for a specific coefficient
-boot_result <- boottest(sa_model,
-                        param = "first_treat::0",  # post-treatment coefficient
-                        clustid = "state_id",
-                        B = 9999,
-                        type = "webb")  # Webb weights recommended for few clusters
-summary(boot_result)
-```
+`fwildclusterboot` was archived from CRAN on 2024-05-29 and is not installed here, so this skill ships no tested wild-bootstrap recipe. If you need one, install a maintained source of the package, run its own examples first, and record the version. Randomization inference (permuting adoption dates across clusters) is an alternative when assignment is exchangeable.
 
 ### Two-Way Clustering
 
-When treatment is assigned at the state level but outcomes may also be correlated over time within states:
-
 ```r
-# fixest supports multi-way clustering natively
-sa_2way <- feols(outcome ~ sunab(first_treat, year) | county_id + year,
-                 data = df, cluster = ~state_id + year)
-
-# CS: pass multiple variables to clustervars
-cs_2way <- att_gt(yname = "outcome", tname = "year", idname = "county_id",
-                  gname = "first_treat", data = df,
-                  clustervars = c("state_id", "year"))
+# fixest supports multi-way clustering
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
+sa_2way <- feols(lemp ~ sunab(g_sa, year) | countyreal + year,
+                 data = mpdta, cluster = ~countyreal + year)
 ```
+
+Two-way clustering needs many clusters in both dimensions. `mpdta` has five years: fixest reports a non-PSD VCOV and the ATT standard error drops from 0.0118 to 0.0062, which is not credible. `did::att_gt()` accepts a single cluster variable in version 2.3.0; `clustervars = c("state", "year")` errors.
 
 ---
 
 ## Iterative Parallel Trends Workflow
 
-This section implements Sant'Anna's practitioner checklist Items 4-8: a structured, iterative approach to deciding whether and how to condition on covariates when estimating DiD. The key insight is that **unconditional parallel trends should be the starting point**, and covariates should be added only when there is a substantive reason and adequate overlap.
+This section implements Sant'Anna's practitioner checklist Items 4-8: start from unconditional parallel trends and add covariates only for a substantive reason and with adequate overlap.
 
 ### Step A: Assess Selection Mechanisms
 
@@ -870,7 +869,7 @@ Before choosing between unconditional and conditional parallel trends, ask: **wh
 | Do observable characteristics predict treatment timing? | Conditioning on covariates may be needed. | Unconditional PT may suffice. |
 | Are there known confounders that affect both timing and outcome trends? | Conditional PT required. Go to Step C. | Unconditional PT may suffice. |
 
-**Quick diagnostic**: Compare covariate means across treatment cohorts to check whether timing is correlated with observables.
+**Quick diagnostic**: compare baseline covariate means across cohorts.
 
 ```r
 library(did)
@@ -878,38 +877,24 @@ library(dplyr)
 
 data(mpdta)
 
-# Compare baseline covariates across treatment cohorts
 baseline <- mpdta %>%
   filter(year == min(year)) %>%
   group_by(first.treat) %>%
-  summarise(
-    n = n(),
-    mean_lpop = mean(lpop, na.rm = TRUE),
-    sd_lpop = sd(lpop, na.rm = TRUE),
-    .groups = "drop"
-  )
+  summarise(n = n(), mean_lpop = mean(lpop), sd_lpop = sd(lpop),
+            .groups = "drop")
 print(baseline)
-# If means differ substantially across cohorts, selection on observables
-# is likely and conditional PT should be considered.
 ```
 
-**Decision rule**: If covariate means are similar across cohorts (standardized differences < 0.1), treatment timing is likely unrelated to observables and unconditional PT is a reasonable starting point. If means differ substantially (standardized differences > 0.25), proceed to Steps C-D.
+**Decision rule**: standardized differences below 0.1 suggest timing is unrelated to that covariate; above 0.25, consider conditional PT (Steps C-D).
 
 ### Step B: Estimate Without Covariates First
 
-Always start with the unconditional (no covariates) estimator as a baseline. This establishes what the data say under the simplest assumptions.
-
 ```r
-library(did)
-
-data(mpdta)
-
-# Unconditional Callaway-Sant'Anna (xformla = ~1 means no covariates)
 cs_uncond <- att_gt(
   yname = "lemp", tname = "year", idname = "countyreal",
   gname = "first.treat", data = mpdta,
-  control_group = "notyettreated",
-  xformla = ~1)
+  base_period = "universal", xformla = ~1,
+  bstrap = FALSE, cband = FALSE)
 
 cs_es_uncond <- aggte(cs_uncond, type = "dynamic")
 summary(cs_es_uncond)
@@ -917,187 +902,131 @@ ggdid(cs_es_uncond, title = "Event Study: Unconditional PT")
 ```
 
 **Decision rule**:
-- If pre-treatment coefficients are near zero AND the selection assessment (Step A) supports unconditional PT → **stop here**. Report the unconditional estimates.
-- If pre-treatment coefficients show a trend or the selection story suggests confounding → proceed to Steps C-D.
+- If pre-treatment coefficients are near zero AND the selection assessment (Step A) supports unconditional PT → report the unconditional estimates (with Steps 4-5).
+- If pre-treatment coefficients trend or the selection story suggests confounding → Steps C-D.
 
 ### Step C: Check Covariate Overlap
 
-Before conditioning on covariates, verify that treated and control groups have adequate **covariate overlap** (common support). Poor overlap means the doubly-robust or IPW estimator will rely heavily on extrapolation, producing unreliable estimates.
-
-**Using `cobalt` for standardized mean differences:**
+Standardized mean differences in base R (the `cobalt` package offers more, but it is not installed here):
 
 ```r
-library(cobalt)
-library(did)
+smd <- function(x, d) {
+  (mean(x[d == 1]) - mean(x[d == 0])) /
+    sqrt((var(x[d == 1]) + var(x[d == 0])) / 2)
+}
 
-data(mpdta)
-
-# Create a treatment group indicator (ever-treated vs never-treated)
-mpdta$ever_treated <- ifelse(mpdta$first.treat > 0, 1, 0)
-
-# Use baseline period only for balance checking
 baseline_data <- mpdta[mpdta$year == min(mpdta$year), ]
-
-# Standardized mean differences
-bal <- bal.tab(
-  ever_treated ~ lpop,
-  data = baseline_data,
-  s.d.denom = "pooled"
-)
-print(bal)
+baseline_data$ever_treated <- as.integer(baseline_data$first.treat > 0)
+smd(baseline_data$lpop, baseline_data$ever_treated)   # 0.27 on mpdta
 ```
-
-**Interpretation of standardized mean differences:**
 
 | Std. Mean Diff | Quality | Action |
 |----------------|---------|--------|
-| < 0.10 | Good | Covariates are well-balanced; conditioning unlikely to change results much |
-| 0.10 - 0.25 | Moderate | Some imbalance; conditioning may improve estimates |
-| 0.25 - 0.50 | Caution | Substantial imbalance; conditioning important but check overlap carefully |
-| > 0.50 | Severe | Poor overlap; doubly-robust estimator may extrapolate heavily; consider trimming |
+| < 0.10 | Good | Conditioning unlikely to change results much |
+| 0.10 - 0.25 | Moderate | Conditioning may improve estimates |
+| 0.25 - 0.50 | Caution | Conditioning important; check overlap carefully |
+| > 0.50 | Severe | Poor overlap; doubly robust estimates may extrapolate; consider trimming |
 
 **Propensity score overlap check:**
 
 ```r
 library(ggplot2)
 
-# Estimate propensity score (probability of being ever-treated)
 baseline_data$pscore <- predict(
   glm(ever_treated ~ lpop, data = baseline_data, family = binomial),
-  type = "response"
-)
+  type = "response")
 
-# Visualize overlap
 ggplot(baseline_data, aes(x = pscore, fill = factor(ever_treated))) +
   geom_density(alpha = 0.5) +
   labs(title = "Propensity Score Overlap",
        x = "Propensity Score", fill = "Ever Treated") +
   theme_minimal()
 
-# Check for extreme propensity scores
 extreme <- mean(baseline_data$pscore < 0.05 | baseline_data$pscore > 0.95)
 if (extreme > 0.10) {
-  warning(sprintf("%.0f%% of units have extreme propensity scores (< 0.05 or > 0.95). Consider trimming.", 100 * extreme))
+  warning(sprintf("%.0f%% of units have extreme propensity scores (< 0.05 or > 0.95). Consider trimming.",
+                  100 * extreme))
 }
 ```
 
-**If overlap is poor** (>10% of units have extreme propensity scores):
+**If overlap is poor** (>10% of units with extreme propensity scores):
 1. Trim the sample to the common support region
 2. Use fewer covariates (the most theoretically important ones)
 3. Report sensitivity of results to trimming choices
 
 ### Step D: Re-Estimate with Covariates
 
-If Steps A-C indicate that conditioning on covariates is warranted and overlap is adequate, re-estimate with covariates.
-
 ```r
-library(did)
-
-data(mpdta)
-
-# Conditional Callaway-Sant'Anna (with covariates)
 cs_cond <- att_gt(
   yname = "lemp", tname = "year", idname = "countyreal",
   gname = "first.treat", data = mpdta,
-  control_group = "notyettreated",
-  xformla = ~ lpop,        # Add covariates here
-  est_method = "dr")        # Doubly robust (recommended)
+  base_period = "universal", xformla = ~ lpop, est_method = "dr",
+  bstrap = FALSE, cband = FALSE)
 
 cs_es_cond <- aggte(cs_cond, type = "dynamic")
 summary(cs_es_cond)
-ggdid(cs_es_cond, title = "Event Study: Conditional PT (with lpop)")
-```
 
-**Comparing unconditional vs conditional estimates:**
-
-```r
-# Compare overall ATTs
 uncond_att <- aggte(cs_uncond, type = "simple")
 cond_att   <- aggte(cs_cond, type = "simple")
-
 cat(sprintf("Unconditional ATT: %.4f (SE: %.4f)\n",
-            uncond_att$overall.att, uncond_att$overall.se))
+            uncond_att$overall.att, uncond_att$overall.se))   # -0.0400
 cat(sprintf("Conditional ATT:   %.4f (SE: %.4f)\n",
-            cond_att$overall.att, cond_att$overall.se))
-
-# Relative change
+            cond_att$overall.att, cond_att$overall.se))       # -0.0418
 pct_change <- 100 * abs(cond_att$overall.att - uncond_att$overall.att) /
-              abs(uncond_att$overall.att)
+  abs(uncond_att$overall.att)
 cat(sprintf("Relative change: %.1f%%\n", pct_change))
 ```
 
 **Reporting guidance:**
 - **Always report both** unconditional and conditional estimates
 - If results are similar (relative change < 10%), prefer the simpler unconditional model
-- If results differ substantially, discuss which PT assumption is more credible given the selection mechanism
-- For the 2x2 case (single treatment date), also consider `DRDID::drdid()` for the doubly-robust panel estimator (see `references/did-step-5-sensitivity-inference.md`, Section "DRDID: Doubly-Robust DiD with Covariates")
+- If they differ substantially, discuss which PT assumption is more credible given the selection mechanism
+- For the 2x2 case (single treatment date), also consider `DRDID::drdid()` (see `did-step-5-sensitivity-inference.md`, "DRDID: Doubly-Robust DiD with Covariates")
 
 ### Covariate Syntax Across Estimators
 
-When Step D indicates covariates are warranted, each estimator has a different syntax for including them:
-
-**CS (`did`)**:
-```r
-cs_cond <- att_gt(yname = "outcome", tname = "year", idname = "unit_id",
-                  gname = "first_treat", data = df,
-                  xformla = ~ x1 + x2,  # covariates as formula
-                  est_method = "dr")     # doubly robust
-```
-
-**SA (`fixest`)**:
-```r
-# Covariates go in the main formula, before the sunab() term
-sa_cond <- feols(outcome ~ x1 + x2 + sunab(first_treat, year) | unit_id + year,
-                 data = df, cluster = ~state_id)
-```
-
-**BJS (`didimputation`)**:
-```r
-bjs_cond <- did_imputation(data = dt, yname = "outcome", gname = "first_treat",
-                           tname = "year", idname = "unit_id",
-                           first_stage = ~ x1 + x2 | unit_id + year)
-```
-
-**Gardner (`did2s`)**:
-```r
-# Covariates go in first_stage formula, before fixed effects
-gardner_cond <- did2s(data = df, yname = "outcome",
-                      first_stage = ~ x1 + x2 | unit_id + year,
-                      second_stage = ~ i(treat, ref = FALSE),
-                      treatment = "treat", cluster_var = "state_id")
-```
-
-**Staggered**: Does not support external covariates. Use CS or Gardner if covariates are needed.
-
-> **Covariate types**: Only include covariates that are **time-invariant** or **pre-treatment** values. Including post-treatment covariates introduces bad control bias. If you must use time-varying covariates, use only their baseline (pre-treatment) values.
-
-### Step E: Formal Conditional Pre-Test
-
-The `did` package provides `conditional_did_pretest()` to formally test the conditional parallel trends assumption across all pre-treatment periods and groups.
+Time-invariant covariates are absorbed by unit fixed effects. CS conditions on them directly; the regression-based estimators need them interacted with time (reference: the first period). On `mpdta` with `lpop`:
 
 ```r
-library(did)
+mpdta$g_sa <- ifelse(mpdta$first.treat == 0, Inf, mpdta$first.treat)
+mpdta$D <- as.integer(mpdta$first.treat > 0 & mpdta$year >= mpdta$first.treat)
 
-data(mpdta)
+# CS: covariates in xformla (doubly robust)
+cs_cov <- att_gt(yname = "lemp", tname = "year", idname = "countyreal",
+                 gname = "first.treat", data = mpdta,
+                 xformla = ~ lpop, bstrap = FALSE, cband = FALSE)
 
-# Formal test of conditional parallel trends
-cond_pretest <- conditional_did_pretest(
-  yname = "lemp",
-  tname = "year",
-  idname = "countyreal",
-  gname = "first.treat",
-  xformla = ~ lpop,
-  data = mpdta,
-  control_group = "notyettreated",
-  est_method = "ipw"
-)
+# SA: lpop alone would be dropped as collinear with the county FE
+sa_cov <- feols(lemp ~ sunab(g_sa, year) + i(year, lpop, ref = 2003) |
+                  countyreal + year, data = mpdta, cluster = ~countyreal)
+aggregate(sa_cov, agg = "ATT")   # -0.0410
 
-# The test returns a p-value for the null hypothesis that
-# conditional parallel trends holds in all pre-treatment periods
-summary(cond_pretest)
+# BJS: same term in first_stage (lpop alone errors)
+bjs_cov <- did_imputation(data = mpdta, yname = "lemp", gname = "first.treat",
+                          tname = "year", idname = "countyreal",
+                          first_stage = ~ i(year, lpop, ref = 2003) | countyreal + year)
+
+# Gardner: same term in first_stage
+gardner_cov <- did2s_keep_all(data = mpdta, yname = "lemp",
+                              first_stage = ~ i(year, lpop, ref = 2003) | countyreal + year,
+                              second_stage = ~ i(D, ref = 0), treatment = "D",
+                              cluster_var = "countyreal", verbose = FALSE)
 ```
+
+Write the reference year (here 2003, the first year) literally: inside the formula, a variable name is looked up as a data column. Time-varying covariates can enter directly, but only if treatment cannot affect them; otherwise use their pre-treatment values. **staggered** does not accept covariates.
+
+### Step E: Pre-Test of Conditional Parallel Trends
+
+`summary()` of an `att_gt()` result reports a Wald pre-test that all pre-treatment group-time ATTs are zero, conditional on `xformla` when covariates are used:
+
+```r
+cs_cond$Wpval     # 0.233 with lpop
+cs_uncond$Wpval   # 0.168 without covariates
+```
+
+`did::conditional_did_pretest()` is no longer maintained and fails in `did` 2.3.0; do not use it.
 
 **Interpretation:**
-- High p-value (> 0.05): Fail to reject conditional PT — consistent with the assumption holding
-- Low p-value (< 0.05): Evidence against conditional PT — covariates may not be sufficient, or the PT assumption may be fundamentally violated
-- **Caution**: A non-significant pre-test does NOT prove that parallel trends holds — it may simply lack power. Always complement with Step 4 (power analysis) and Step 5 (HonestDiD sensitivity).
+- High p-value: no evidence against (conditional) PT in the pre-periods
+- Low p-value: evidence against it; covariates may not be sufficient
+- A non-significant pre-test does NOT show that parallel trends holds; it may lack power. Complement it with Step 4 (power) and Step 5 (HonestDiD).

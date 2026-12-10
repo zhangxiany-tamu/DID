@@ -10,9 +10,10 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 ## Quick Workflow
 
-1. Estimate ATT/event-study effects with `did_imputation(...)`.
-2. Confirm balanced panel structure and code never-treated cohorts as `0`.
-3. Use simulated datasets for initial checks before production runs.
+1. Estimate ATT/event-study effects with `did_imputation(...)`. Use the static call (no `horizon`) for the overall ATT, not an average of event-study coefficients.
+2. No balanced panel is needed. Code never-treated cohorts as `0` (`NA` and `Inf` give the same result); a finite future date is read as a real cohort.
+3. Leads requested in `pretrends` are estimated relative to the untreated periods not listed, so they change with the set requested.
+4. Use simulated datasets for initial checks before production runs.
 
 ## Layer 5 Source (GitHub)
 
@@ -32,8 +33,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [didimputation.md](didimputation.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the reference manual for the version you
+plan to install on [CRAN](https://cran.r-project.org/package=didimputation).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -89,5 +90,5 @@ ggplot(pts, aes(x = rel_year, y = estimate)) +
 ## Reading Strategy
 
 - Start here to confirm the right estimator entry point.
-- Use installed help for current arguments; `didimputation.md` preserves the historical snapshot.
+- Use installed help for current arguments.
 - Use source references for edge-case debugging of preprocessing and SE handling.

@@ -41,6 +41,9 @@ dispatch_diagnose_twfe <- function(id, params) {
     if (!is.null(out$weights)) {
       weights_payload <- list(
         negative_weight_pct = out$weights$negative_weight_pct,
+        negative_weight_sum = out$weights$negative_weight_sum,
+        negative_cell_share_pct = out$weights$negative_cell_share_pct,
+        sensitivity_ratio   = out$weights$sensitivity_ratio,
         severity            = out$weights$severity,
         n_positive          = out$weights$n_positive,
         n_negative          = out$weights$n_negative,

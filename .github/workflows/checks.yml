@@ -1,5 +1,13 @@
 name: Portable checks
 
+# Offline checks that need no DID Examples data. The heavy audits
+# (audit-mcp-matrix, validate-real-examples, audit-skill-recipes) and the MCP
+# smoke tests stay local: see skill/VALIDATION_RUNBOOK.md.
+#
+# ## Contents
+# - [Node checks](#node-checks)
+# - [R contracts](#r-contracts)
+
 on:
   push:
     branches: [main, master]
@@ -14,9 +22,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ## Node checks
   checks:
+    name: Node ${{ matrix.node }} checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -24,7 +38,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version-file: mcp/.nvmrc
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
 
       - uses: r-lib/actions/setup-r@v2
@@ -48,14 +62,67 @@ jobs:
         working-directory: mcp
         run: npm test
 
-      - name: Audit gates and package maintenance tests
-        run: node --test scripts/audit-results.test.mjs scripts/package-maintenance.test.mjs
+      # Audit scoring, shared MCP client, audit engine against a fake server,
+      # DID Examples preparation on synthetic CSVs, tool-argument checks
+      # against mcp/src/tools, and package maintenance.
+      - name: Validation tooling and package maintenance tests
+        run: node --test scripts/*.test.mjs
 
       - name: Workflow orchestration fixtures
-        run: node --test workflow/did-analysis.test.mjs
+        run: node --test workflow/did-pipeline.test.mjs
 
       - name: Check generated package inventory
         run: node scripts/package-maintenance.mjs check
 
       - name: Installed help lookup fixtures (base R only)
         run: Rscript --vanilla skill/scripts/tests/package-doc.test.R
+
+      # Rscript encodes spaces in its own script path; run by absolute path
+      # from another directory through a folder name with a space.
+      - name: Installed help lookup fixtures from a path with a space
+        run: |
+          copy="$RUNNER_TEMP/path with space"
+          mkdir -p "$copy"
+          cp -R skill "$copy/"
+          cd "$RUNNER_TEMP"
+          Rscript --vanilla "$copy/skill/scripts/tests/package-doc.test.R"
+
+  # ## R contracts
+  r-contracts:
+    name: R estimator and inference contracts
+    runs-on: ubuntu-latest
+    # Binary packages from Posit Public Package Manager, cached between runs.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::jsonlite
+            any::data.table
+            any::did
+            any::fixest
+            any::didimputation
+            any::did2s
+            any::staggered
+            any::bacondecomp
+            any::TwoWayFEWeights
+            any::HonestDiD
+            github::jonathandroth/pretrends
+
+      # Uses the committed mcp/test/fixtures/mpdta.csv.
+      - name: Estimator contracts
+        working-directory: mcp/scripts
+        run: Rscript --vanilla test-estimator-contracts.R
+
+      - name: Inference contracts
+        working-directory: mcp/scripts
+        run: Rscript --vanilla test-inference-contracts.R

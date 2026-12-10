@@ -2,22 +2,74 @@
 
 The repo formerly known as `DID-skills` (flat-layout, v1) is now `DID` (monorepo). The repo originally contained only the skill at the root; it has been restructured into a monorepo so an optional companion `did-mcp` server could be shipped alongside.
 
-Layout evolution:
+## Contents
+
+- [Layout evolution](#layout-evolution)
+- [Upgrading to 2.1.0](#upgrading-to-210)
+- [If you cloned directly into `.claude/skills/did-analysis/`](#if-you-cloned-directly-into-claudeskillsdid-analysis)
+- [If you used `git subtree`](#if-you-used-git-subtree)
+- [If you never manually installed the skill](#if-you-never-manually-installed-the-skill)
+- [Why the restructure](#why-the-restructure)
+- [Tag reference](#tag-reference)
+
+## Layout evolution
 
 | Release | Layout | Contents |
 |---|---|---|
 | `skill-v1.1.0-flat` | Flat (skill at root) | Skill only. |
 | `v2.0.0` | Monorepo (`skill/` + empty `mcp/` scaffold) | Skill relocated, MCP planned. |
-| Post-v2.0.0 (tip of `main`) | Monorepo | Skill + full `did-mcp` server (16 tools, 5-step workflow, real-data audit). |
+| `v2.1.0` | Monorepo + Claude Code plugin | Skill, full `did-mcp` server (16 tools), `did-pipeline` workflow, plugin and marketplace manifests. |
 
 Skill content between `skill-v1.1.0-flat` and `v2.0.0` was relocated, not modified. After `v2.0.0` the skill's `references/` guides received targeted fixes (notably `print(panelview(...))` and the Sun-Abraham label parser) alongside the MCP build-out.
 
-## Unreleased package maintenance update
+## Upgrading to 2.1.0
 
-Existing skill and MCP install paths and tool names are unchanged. Keep the whole
-`skill/` directory when copying it: `scripts/package-doc.R`, `package-status.R`,
-and the registry support installed-version documentation and provenance. The
-[maintenance guide](skill/PACKAGE_MAINTENANCE.md) explains the new commands.
+**The workflow is now `/did-pipeline`.** It shared the name `did-analysis` with the skill,
+so the two clashed as slash commands. `./install.sh` removes this repository's old
+`~/.claude/workflows/did-analysis.ts` link and links `did-pipeline.js` instead.
+
+**Fix the MCP registration.** Earlier instructions said to put `did-mcp` under
+`mcpServers` in `~/.claude/settings.json`. Claude Code never reads MCP servers from that
+file, so the server was not loaded. Delete that entry, then either run `./install.sh --yes`
+or register the server yourself from the repository root:
+
+```bash
+claude mcp add did-mcp --scope user -e R_PATH="$(command -v Rscript)" -- node "$PWD/mcp/dist/index.js"
+```
+
+This writes `~/.claude.json`. Check it with `claude mcp get did-mcp`.
+
+**New ways to install.** The repository is now a Claude Code plugin with its own
+marketplace (`/plugin marketplace add zhangxiany-tamu/DID`, then
+`/plugin install did-analysis@did-analysis`). If you switch to the plugin, remove the old
+links and server entry first so nothing loads twice:
+
+```bash
+rm -f ~/.claude/skills/did-analysis ~/.claude/workflows/did-analysis.ts ~/.claude/workflows/did-pipeline.js
+claude mcp remove did-mcp --scope user
+```
+
+`install.sh` now works without a terminal: it links the skill and workflow and prints the
+remaining steps. `--yes` builds the server with `npm ci` and registers it; `--no-mcp`,
+`--no-register` and `--r-path PATH` are also available (`./install.sh --help`).
+
+**Tool contract changes.** Arguments are now validated, so a misspelled argument returns an
+error instead of being ignored. `did_estimate` gains `base_period` (default
+`"universal"`) and `seed`. `did_honest_sensitivity` gains `target` (default
+`"post_average"`) and `l_vec`, and `breakdown_M` is now the largest tested M whose robust
+confidence interval excludes zero, reported with `breakdown_censored` and
+`significant_original`. `did_power_analysis` no longer accepts `alpha`. Details are in
+[`mcp/README.md`](mcp/README.md#tool-contract-changes-in-210).
+
+**Re-run earlier analyses.** These defaults and the other corrections from the
+[2026-12-09 review](docs/maintenance/review-2026-12-09.md) change some estimates,
+diagnostics and sensitivity results. Re-run affected analyses rather than comparing old and
+new output as though they used the same methods.
+
+**Package maintenance.** Existing skill and MCP install paths and tool names are unchanged.
+Keep the whole `skill/` directory when copying it: `scripts/package-doc.R`,
+`package-status.R`, and the registry support installed-version documentation and
+provenance. The [maintenance guide](skill/PACKAGE_MAINTENANCE.md) explains the commands.
 
 Routine workflows now inspect installed packages offline in one task. The
 `skipPackageCheck` argument remains available. The `implementation.json`
@@ -40,7 +92,7 @@ Old install:
 git clone https://github.com/zhangxiany-tamu/DID-skills ~/.claude/skills/did-analysis
 ```
 
-That layout is frozen at tag `skill-v1.1.0-flat`. To upgrade to v2:
+That layout is frozen at tag `skill-v1.1.0-flat`. To upgrade:
 
 ```bash
 # 1. Remove the old skills directory (files are all on the remote; safe to delete)
@@ -54,7 +106,7 @@ cd ~/src/DID
 ./install.sh
 ```
 
-The installer symlinks `skill/` into `~/.claude/skills/did-analysis/` so the skill still loads from the expected path.
+The installer symlinks `skill/` into `~/.claude/skills/did-analysis/` so the skill still loads from the expected path. Alternatively, skip steps 2–3 and install the plugin as described above.
 
 ## If you used `git subtree`
 
@@ -69,7 +121,7 @@ For v2, point the subtree at the new repo's `skill/` subfolder. Easiest option i
 
 ## If you never manually installed the skill
 
-The GitHub URL `DID-skills` auto-redirects to `DID` (GitHub handles renames transparently). Your Claude Code setup likely unaffected. Just update bookmarks.
+The GitHub URL `DID-skills` auto-redirects to `DID` (GitHub handles renames transparently). Your Claude Code setup is likely unaffected. Just update bookmarks.
 
 ## Why the restructure
 
@@ -79,4 +131,4 @@ To add the `did-mcp` server alongside the skill without polluting the skill's in
 
 - `skill-v1.1.0-flat` — last flat-layout tip. Use this if you need the pre-restructure code.
 - `v2.0.0` — first monorepo release. Skill content unchanged from `skill-v1.1.0-flat`; only relocated to `skill/`. Includes an empty `mcp/` scaffold; no tools registered yet.
-- tip of `main` (post-v2.0.0) — full `did-mcp` server shipped: session/ping, Step 1 (load/check/profile/plot-rollout/recode), Step 2 (twfe diagnose), Step 3 (five estimators + compare + extract), Step 4 (power), Step 5 (HonestDiD), plus `did_plot` / `did_drdid` / `did_report`. Tag `v3.0.0` (or similar) will mark this milestone when cut.
+- `v2.1.0` — full `did-mcp` server: session/ping, Step 1 (load/check/profile/plot-rollout/recode), Step 2 (TWFE diagnostics), Step 3 (five estimators + compare + extract), Step 4 (power), Step 5 (HonestDiD), plus `did_plot` / `did_drdid` / `did_report`; the `did-pipeline` workflow (renamed from `did-analysis`); the Claude Code plugin; the statistical and runtime fixes from the 2026-12-09 review.

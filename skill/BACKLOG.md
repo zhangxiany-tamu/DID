@@ -9,6 +9,7 @@ This file is the working queue for improving the skill without turning it into a
 - [P0 Priorities](#p0-priorities)
 - [P1 Priorities](#p1-priorities)
 - [Current Known Gaps](#current-known-gaps)
+- [Package Status and Updates (2026-12-09)](#package-status-and-updates-2026-12-09)
 - [Validation Results (2026-09-15)](#validation-results-2026-09-15)
 - [Validation Results (2026-05-21)](#validation-results-2026-05-21)
 - [Validation Queue](#validation-queue)
@@ -39,23 +40,72 @@ Keep `did-analysis` trustworthy by defending the P0 workflows with repeatable MC
 
 ## P1 Priorities
 
-- Revisit `etwfe`, `gsynth`, and `synthdid` after the `P0` workflows are stable.
+- Revisit `etwfe`, `gsynth`, `synthdid`, and the 2026-12-09 additions (`fect`,
+  `DIDHAD`, `contdid`, `triplediff`) after the `P0` workflows are stable.
 - Decide whether any `P1` method deserves promotion based on repeated real use.
 - Consider promoting deeper worker-pool unit tests if recycle/crash behavior changes again.
 
 ## Current Known Gaps
 
-- Historical manuals remain labeled fallbacks. Retire them only after compact
-  offline references preserve the needed coverage and upstream attribution.
+- Copied package manuals were retired on 2026-12-09. Quick starts, `-additional.md`
+  notes, and installed help replace them; `check` rejects a reintroduced manual.
+  Without R, read the CRAN reference manual for the version in use.
 - The fallback audit tests maintained R implementations, not every literal
   Markdown snippet. The standalone-help and Step 1 usage checks supplement it.
 - Upstream polling and persistent documentation caching are intentionally deferred;
   ordinary analysis compares the local environment with recorded observations.
 
 - The real-data validation uses an aggregated Medicaid mortality panel; a full county-outcome/state-treatment multilevel workflow remains a separate documentation-level check.
-- `etwfe`, `gsynth`, `synthdid`, and `YatchewTest` are installed locally but remain outside the defended P0 audit path.
+- `etwfe`, `gsynth`, `synthdid`, `YatchewTest`, `fect`, and `DIDHAD` are installed locally but remain outside the defended P0 audit path. `contdid` and `triplediff` are not in the main library; their examples were run from a scratch library on 2026-12-09.
 - DCDH-family package quick examples pass with `polars`, but the advanced-method workflows remain code-generation only rather than MCP tools.
 - HonestDiD open-endpoint CI warnings still appear on some real examples and should remain visible in reports.
+
+## Package Status and Updates (2026-12-09)
+
+Status changes that affect routing (also recorded as registry notes):
+
+- `staggered` (P0): CRAN asks for check issues to be fixed before 2027-01-09, or
+  the package will be archived. If it is archived, install it from GitHub
+  (`jonathandroth/staggered`) with a recorded commit, or drop it from the default
+  comparison set. `NEXT_STEPS.md` tracks the date.
+- `DIDmultiplegt` 2.0.0 and later is a dispatcher; the documented `estimator =`
+  API and `wagepan` data no longer exist. Docs call `DIDmultiplegtDYN` and
+  `DIDHAD` directly.
+- `gsynth` has wrapped `fect` since 1.3.0 and refuses reversible treatment.
+- `pretrends` and `synthdid` remain GitHub-only and dormant since early 2024.
+
+P1 additions with 2-file doc sets: `fect`, `DIDHAD`, `contdid` (0.1.3 or later
+for correct standard errors), and `triplediff`. Their quick-start examples ran
+locally; none is in the defended audit path.
+
+Releases available on CRAN but not validated here:
+
+| Package | Local | CRAN | Note |
+|---|---|---|---|
+| `did` | 2.3.0 | 2.5.1 | Clustered SEs without the bootstrap (`clustervars` with `bstrap = FALSE`); the MCP message in `mcp/r/step3_estimators.R` that clustering requires `bstrap = TRUE` becomes stale after upgrading. |
+| `fixest` | 0.13.2 | 0.14.2 | Skip 0.14.0-0.14.1, whose `vcov()` does not return a plain matrix. |
+| `HonestDiD` | 0.2.6 | 0.2.8 | Needs `CVXR` 1.8 or later (local 1.0.15). |
+| `DRDID` | 1.2.3 | 1.4.1 | 1.4.0 requires verified IPT solutions, removes `ps.flag = 2`, and changes some standard errors. |
+| `did2s` | 1.2.0 | 1.2.1 | |
+| `didimputation` | 0.5.0 | 0.5.1 | |
+| `DIDmultiplegtDYN` | 2.3.0 | 2.4.1 | |
+| `DIDmultiplegt` | 2.0.0 | 2.1.0 | Still a dispatcher. |
+| `fect` | 2.1.0 | 2.4.5 | |
+| `gsynth` | 1.3.1 | 1.4.0 | |
+| `etwfe` | 0.6.0 | 0.6.2 | |
+
+Upgrade one package at a time, rerun the affected audits, then update
+`references/package-versions.md`.
+
+Packages considered but not documented (see
+`references/did-advanced-methods.md` → Other Packages):
+
+- P2 candidates: `eventstudyr`, `qte` 2.x, `PanelMatch`. Add a doc set only when
+  a real workflow needs one.
+- Mention only: `ptetools`, `fastdid`, `EquiTrends`, `twfeweights`, `cdid`,
+  `augsynth`, `didhetero`, `badcontrols`, `coresynth`, `scpi`; LP-DiD as a
+  `fixest` recipe.
+- Skip: R `DoubleML`, `DIDmultiplegtSTAT`, and the `csdid`/`jwdid` ports.
 
 ## Validation Results (2026-09-15)
 
@@ -108,7 +158,8 @@ Run these first and document the outcome in this file if anything breaks:
 2. Re-run `npm run validate:real`, `node scripts/audit-mcp-matrix.mjs`, and `node ../skill/scripts/audit-skill-recipes.mjs` after workflow or package-version changes.
 3. Revisit the full county-outcome/state-treatment multilevel route if the raw Medicaid mortality workflow becomes a priority.
 4. Revisit the HonestDiD open-endpoint warnings only when they affect interpretation or a package update changes behavior.
-5. Consider direct `etwfe`, `gsynth`, or `synthdid` validation only after repeated real use justifies moving them toward P0.
+5. Consider direct validation of `etwfe`, `gsynth`, `synthdid`, `fect`, `DIDHAD`, `contdid`, or `triplediff` only after repeated real use justifies moving them toward P0.
+6. Before 2027-01-09, check whether `staggered` is still on CRAN; see [Package Status and Updates](#package-status-and-updates-2026-12-09).
 
 ## Maintenance Rules
 

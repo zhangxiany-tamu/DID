@@ -11,6 +11,22 @@
 
 # ---- CS: did::att_gt + aggte ------------------------------------------------
 
+CS_BASE_PERIODS <- c("universal", "varying")
+
+cs_window_args <- function(params) {
+  args <- list()
+  if (!is.null(params$min_e)) args$min_e <- as.integer(params$min_e)
+  if (!is.null(params$max_e)) args$max_e <- as.integer(params$max_e)
+  args
+}
+
+cs_vcov_source <- function(mp) {
+  info <- cs_cluster_info(mp)
+  if (info$applied) "influence_function_clustered"
+  else if (info$requested) "influence_function_unit_level"
+  else "influence_function"
+}
+
 est_cs <- function(df, schema, params, handle_id) {
   if (!requireNamespace("did", quietly = TRUE)) {
     stop("CS estimator requires `did` package. Run mcp/r/install_packages.R.", call. = FALSE)
@@ -20,11 +36,15 @@ est_cs <- function(df, schema, params, handle_id) {
   time_var         <- schema$time_var
   treat_timing_var <- schema$treat_timing_var
   outcome_var      <- params$outcome_var
+  df <- encode_unit_ids(df, id_var)
 
   # Snapshot cohort sizes before coercion so the metadata reflects the real
   # cohort structure, not the recoded sentinel.
   cohort_sizes <- summarize_cohort_sizes(df, treat_timing_var, id_var)
   df <- coerce_never_treated_for_estimator(df, treat_timing_var, "cs")
+  # did 2.3.0 writes its never-treated sentinel into the gname column in place;
+  # an integer column turns that into NA and silently drops the never-treated.
+  df[[treat_timing_var]] <- as.numeric(df[[treat_timing_var]])
 
   xformla <- if (length(params$xformla_vars) > 0) {
     stats::as.formula(paste("~", paste(params$xformla_vars, collapse = " + ")))
@@ -41,6 +61,13 @@ est_cs <- function(df, schema, params, handle_id) {
          call. = FALSE)
   }
 
+  base_period <- params$base_period %||% "universal"
+  if (!base_period %in% CS_BASE_PERIODS) {
+    stop(sprintf("CS: base_period must be universal or varying (got '%s')", base_period),
+         call. = FALSE)
+  }
+  seed <- resolve_seed(params)
+
   anticipation <- if (is.null(params$anticipation)) 0L else as.integer(params$anticipation)
   bstrap       <- if (is.null(params$bstrap))       TRUE else isTRUE(params$bstrap)
   cband        <- if (is.null(params$cband))        TRUE else isTRUE(params$cband)
@@ -56,7 +83,8 @@ est_cs <- function(df, schema, params, handle_id) {
     anticipation  = anticipation,
     bstrap        = bstrap,
     cband         = cband,
-    clustervars   = cluster_var
+    clustervars   = cluster_var,
+    base_period   = base_period
   )
   if (!is.null(params$est_method) && nzchar(params$est_method)) {
     att_args$est_method <- params$est_method
@@ -65,22 +93,37 @@ est_cs <- function(df, schema, params, handle_id) {
     att_args$weightsname <- params$weights_var
   }
 
-  mp <- do.call(did::att_gt, att_args)
+  # One seeded block covers every random step (multiplier bootstrap in att_gt
+  # and in both aggte calls); the caller's RNG state is restored afterwards.
+  fit <- with_seed(seed, {
+    mp <- do.call(did::att_gt, att_args)
+    if (length(mp$group) == 0) list(mp = mp) else {
+      list(mp = mp,
+           simple = do.call(did::aggte, list(mp, type = "simple")),
+           dynamic = do.call(did::aggte, c(list(mp, type = "dynamic"),
+                                           cs_window_args(params))))
+    }
+  })
+  mp <- fit$mp
   if (length(mp$group) == 0) {
     stop("CS: no valid (g, t) groups. Check never-treated coding and treatment timing.",
          call. = FALSE)
   }
 
-  aggte_simple_args <- list(mp, type = "simple")
-  aggte_dyn_args    <- list(mp, type = "dynamic")
-  if (!is.null(params$min_e)) aggte_dyn_args$min_e <- as.integer(params$min_e)
-  if (!is.null(params$max_e)) aggte_dyn_args$max_e <- as.integer(params$max_e)
+  agg_simple <- fit$simple
+  agg_dyn    <- fit$dynamic
 
-  agg_simple <- do.call(did::aggte, aggte_simple_args)
-  agg_dyn    <- do.call(did::aggte, aggte_dyn_args)
+  # Uniform (sup-t) bands need the multiplier bootstrap; otherwise pointwise.
+  crit_uniform <- agg_dyn$crit.val.egt
+  uniform_band <- isTRUE(bstrap) && isTRUE(cband) &&
+    length(crit_uniform) == 1L && is.finite(crit_uniform) && crit_uniform > 0
+  ci_type <- if (uniform_band) "uniform" else "pointwise"
 
   overall <- make_overall(agg_simple$overall.att, agg_simple$overall.se)
-  event_study <- make_event_rows(agg_dyn$egt, agg_dyn$att.egt, agg_dyn$se.egt)
+  reference_e <- if (identical(base_period, "universal")) -1L - anticipation else integer()
+  event_study <- make_event_rows(
+    agg_dyn$egt, agg_dyn$att.egt, agg_dyn$se.egt,
+    crit = if (uniform_band) crit_uniform else NULL, reference = reference_e)
 
   # Store the MP object under the handle so did_extract_event_study can find it.
   store_object(handle_id, mp)
@@ -121,6 +164,15 @@ est_cs <- function(df, schema, params, handle_id) {
     small_cohorts       = small_cohorts,
     dropped_cohorts     = as.list(dropped_cohorts),
     clustering_applied  = isTRUE(bstrap) && !is.null(cluster_var) && nzchar(cluster_var),
+    base_period         = base_period,
+    reference_period    = if (length(reference_e) > 0) reference_e else NA_integer_,
+    seed_used           = seed,
+    ci_type             = ci_type,
+    vcov_source         = cs_vcov_source(mp),
+    covariate_treatment = covariate_treatment(
+      if (length(params$xformla_vars) > 0) "doubly_robust_xformla" else "none",
+      note = if (length(params$xformla_vars) > 0)
+        "covariates enter the CS outcome-regression / propensity models (doubly robust)" else NULL),
     reliability_notes   = as.list(reliability_notes),
     warnings            = list()
   )
@@ -144,8 +196,27 @@ est_sa <- function(df, schema, params, handle_id) {
   treat_timing_var <- schema$treat_timing_var
   outcome_var      <- params$outcome_var
 
+  df <- encode_unit_ids(df, id_var)
   cohort_sizes <- summarize_cohort_sizes(df, treat_timing_var, id_var)
+  has_never_treated <- any(never_treated_rows(df, treat_timing_var))
   df <- coerce_never_treated_for_estimator(df, treat_timing_var, "sa")
+
+  # Without never-treated units sunab has no clean control: use the
+  # last-treated cohort (Sun & Abraham 2021) before it is treated.
+  sa_control <- list(group = "never_or_last_cohort", cutoff = NULL, note = character())
+  if (!has_never_treated) {
+    cohorts <- sort(unique(df[[treat_timing_var]][is.finite(df[[treat_timing_var]])]))
+    if (length(cohorts) < 2L) {
+      stop("SA: without never-treated units at least two treatment cohorts are required (the last-treated cohort serves as the control).",
+           call. = FALSE)
+    }
+    last_cohort <- max(cohorts)
+    df <- df[df[[time_var]] < last_cohort, , drop = FALSE]
+    df[[treat_timing_var]][df[[treat_timing_var]] == last_cohort] <- Inf
+    sa_control <- list(group = "last_treated_cohort", cutoff = last_cohort, note = sprintf(
+      "SA: no never-treated units; the last-treated cohort (%s) is the control group and periods >= %s were dropped (Sun & Abraham 2021).",
+      format(last_cohort), format(last_cohort)))
+  }
 
   cluster_var <- params$cluster_var
   if (is.null(cluster_var) || !nzchar(cluster_var)) cluster_var <- id_var
@@ -154,10 +225,8 @@ est_sa <- function(df, schema, params, handle_id) {
   # sunab is not in fixest's exported namespace in recent versions, but feols's
   # formula parser resolves it internally via getNamespace("fixest").
   rhs_sunab <- sprintf("sunab(%s, %s)", treat_timing_var, time_var)
-  rhs <- rhs_sunab
-  if (length(params$xformla_vars) > 0) {
-    rhs <- paste(rhs, paste(params$xformla_vars, collapse = " + "), sep = " + ")
-  }
+  cov_terms <- covariate_terms(df, id_var, time_var, params$xformla_vars)
+  rhs <- paste(c(rhs_sunab, cov_terms$terms), collapse = " + ")
   fe <- sprintf("%s + %s", id_var, time_var)
   fml <- stats::as.formula(sprintf("%s ~ %s | %s", outcome_var, rhs, fe))
   cluster_fml <- stats::as.formula(paste("~", cluster_var))
@@ -169,17 +238,7 @@ est_sa <- function(df, schema, params, handle_id) {
 
   model <- do.call(fixest::feols, feols_args)
 
-  warnings_vec <- character()
-
-  # T / ncohort ratio heuristic
-  g <- df[[treat_timing_var]]
-  n_periods <- length(unique(df[[time_var]]))
-  n_cohorts <- length(unique(g[is.finite(g) & g > 0]))
-  if (n_cohorts > 0 && n_periods / n_cohorts < 3) {
-    warnings_vec <- c(warnings_vec,
-      sprintf("T/cohort ratio (%.1f) < 3 — SA may be rank-deficient.",
-              n_periods / n_cohorts))
-  }
+  warnings_vec <- c(sa_control$note, collinearity_warning(model, "SA"))
 
   # Event-time coefs: coef(m) and fixest::se(m) are both length-K vectors
   # aggregated to event-time (names like "year::-4", "year::0"). The raw vcov(m)
@@ -272,18 +331,17 @@ est_sa <- function(df, schema, params, handle_id) {
       sprintf("Small cohort(s) (< 2 units): %s — sunab coefficients for those cohorts will be rank-deficient.",
               paste(vapply(small_cohorts, function(x) x$cohort, character(1)), collapse = ", ")))
   }
-  if (n_cohorts > 0 && n_periods / n_cohorts < 3) {
-    reliability_notes <- c(reliability_notes,
-      sprintf("T/cohort ratio %.1f < 3 — Sun-Abraham design is thin on time variation.",
-              n_periods / n_cohorts))
-  }
 
   metadata <- list(
     estimator          = "sa",
     n_obs              = nrow(df),
     n_units            = length(unique(df[[id_var]])),
     n_cohorts          = length(cohort_sizes),
-    control_group      = "never_or_last_cohort",
+    control_group      = sa_control$group,
+    control_cutoff_period = sa_control$cutoff %||% NA_real_,
+    covariate_treatment = covariate_treatment(
+      if (length(params$xformla_vars) > 0) "direct_or_interacted_with_time" else "none",
+      cov_terms),
     cohort_sizes       = cohort_sizes,
     small_cohorts      = small_cohorts,
     reliability_notes  = as.list(reliability_notes),
@@ -314,13 +372,9 @@ est_bjs <- function(df, schema, params, handle_id) {
   treat_timing_var <- schema$treat_timing_var
   outcome_var      <- params$outcome_var
 
-  # Pre-check balanced panel. panel_is_balanced() lives in step3_common.R and
-  # is silent (no cat()) so the BJS path does not leak step1's diagnostic
-  # output into RpcResponse.stdout.
-  if (!panel_is_balanced(df, id_var, time_var)) {
-    stop("BJS requires a balanced panel. Balance first, or use CS / SA / did2s.", call. = FALSE)
-  }
-
+  # No balance requirement: didimputation imputes Y(0) from untreated
+  # observations and handles unbalanced panels.
+  df <- encode_unit_ids(df, id_var)
   cohort_sizes <- summarize_cohort_sizes(df, treat_timing_var, id_var)
   df <- coerce_never_treated_for_estimator(df, treat_timing_var, "bjs")
 
@@ -334,7 +388,15 @@ est_bjs <- function(df, schema, params, handle_id) {
   pretrends_arg <- TRUE
   if (!is.null(params$min_e)) {
     me <- as.integer(params$min_e)
-    if (me < 0) pretrends_arg <- seq.int(me, -1L)
+    if (me < 0) {
+      # Only horizons that exist in the data: didimputation errors with
+      # "Pretrends not found" otherwise.
+      g_bjs <- dt[[treat_timing_var]]
+      rel_bjs <- dt[[time_var]] - g_bjs
+      available <- unique(rel_bjs[is.finite(rel_bjs) & g_bjs > 0 & rel_bjs < 0])
+      pretrends_arg <- intersect(seq.int(me, -1L), available)
+      if (length(pretrends_arg) == 0) pretrends_arg <- FALSE
+    }
   }
 
   di_args <- list(
@@ -342,10 +404,13 @@ est_bjs <- function(df, schema, params, handle_id) {
     yname    = outcome_var,
     gname    = treat_timing_var,
     tname    = time_var,
-    idname   = id_var,
-    horizon  = TRUE,
-    pretrends = pretrends_arg
+    idname   = id_var
   )
+  cov_terms <- covariate_terms(df, id_var, time_var, params$xformla_vars)
+  if (length(cov_terms$terms) > 0) {
+    di_args$first_stage <- stats::as.formula(sprintf(
+      "~ %s | %s + %s", paste(cov_terms$terms, collapse = " + "), id_var, time_var))
+  }
   if (!is.null(params$cluster_var) && nzchar(params$cluster_var)) {
     di_args$cluster_var <- params$cluster_var
   }
@@ -353,7 +418,11 @@ est_bjs <- function(df, schema, params, handle_id) {
     di_args$wname <- params$weights_var
   }
 
-  res <- do.call(didimputation::did_imputation, di_args)
+  res <- do.call(didimputation::did_imputation,
+                 c(di_args, list(horizon = TRUE, pretrends = pretrends_arg)))
+  # The package's own static ATT (single `treat` term, own SE) is the overall
+  # estimand; averaging horizon estimates would be a different, unweighted one.
+  static <- as.data.frame(do.call(didimputation::did_imputation, di_args))
   # `did_imputation` returns a data.table/data.frame; tag it so the S3
   # extractor dispatch in step3_extractors.R can find a matching method.
   class(res) <- c("did_imputation_result", class(res))
@@ -372,11 +441,8 @@ est_bjs <- function(df, schema, params, handle_id) {
   mask <- trim_event_window(et, params$min_e, params$max_e)
   et <- et[mask]; estimate <- estimate[mask]; se <- se[mask]
 
-  post <- which(et >= 0)
-  att <- if (length(post) > 0) mean(estimate[post]) else NA_real_
-  se_overall <- if (length(post) > 0) sqrt(mean(se[post]^2) / length(post)) else NA_real_
-
-  overall <- make_overall(att, se_overall)
+  overall <- make_overall(as.numeric(static$estimate[1]),
+                          as.numeric(static$std.error[1]))
   event_study <- make_event_rows(et, estimate, se)
 
   store_object(handle_id, res)
@@ -395,6 +461,10 @@ est_bjs <- function(df, schema, params, handle_id) {
     n_units            = length(unique(df[[id_var]])),
     n_cohorts          = length(cohort_sizes),
     control_group      = "notyettreated",
+    covariate_treatment = covariate_treatment(
+      if (length(params$xformla_vars) > 0) "direct_or_interacted_with_time" else "none",
+      cov_terms),
+    overall_source     = "didimputation_static_att",
     cohort_sizes       = cohort_sizes,
     small_cohorts      = small_cohorts,
     reliability_notes  = as.list(reliability_notes),
@@ -410,6 +480,43 @@ est_bjs <- function(df, schema, params, handle_id) {
 
 # ---- Gardner: did2s::did2s -------------------------------------------------
 
+DID2S_TREAT_COL <- ".did2s_treat"
+DID2S_REL_COL   <- ".did2s_rel"
+
+# fixest drops singleton fixed effects by default, which silently removes whole
+# one-unit-per-period cohorts (e.g. mpdta's 2004 cohort). did2s() has no
+# `fixef.rm` argument, so set it globally for the call and restore afterwards.
+with_all_fixef_kept <- function(expr) {
+  previous <- fixest::getFixest_estimation()$fixef.rm
+  fixest::setFixest_estimation(fixef.rm = "none")
+  on.exit(fixest::setFixest_estimation(fixef.rm = previous %||% "perfect"), add = TRUE)
+  force(expr)
+}
+
+run_did2s <- function(df, outcome_var, first_stage, second_stage, cluster_var, weights_var) {
+  args <- list(
+    data         = df,
+    yname        = outcome_var,
+    first_stage  = first_stage,
+    second_stage = second_stage,
+    treatment    = DID2S_TREAT_COL,
+    cluster_var  = cluster_var
+  )
+  if (!is.null(weights_var) && nzchar(weights_var)) args$weights <- weights_var
+  with_all_fixef_kept(do.call(did2s::did2s, args))
+}
+
+# Relative event time per row: Inf for never-treated (reference pool), NA for
+# treated observations outside [min_e, max_e]; NA rows leave the second-stage
+# regression instead of being pooled into the reference group.
+did2s_relative_time <- function(g, t, min_e, max_e) {
+  treated <- is.finite(g) & g > 0
+  rel <- ifelse(treated, as.numeric(t) - as.numeric(g), Inf)
+  if (!is.null(min_e)) rel[treated & rel < as.numeric(min_e)] <- NA_real_
+  if (!is.null(max_e)) rel[treated & rel > as.numeric(max_e)] <- NA_real_
+  rel
+}
+
 est_did2s <- function(df, schema, params, handle_id) {
   if (!requireNamespace("did2s", quietly = TRUE)) {
     stop("did2s estimator requires `did2s` package. Run mcp/r/install_packages.R.",
@@ -421,78 +528,56 @@ est_did2s <- function(df, schema, params, handle_id) {
   treat_timing_var <- schema$treat_timing_var
   outcome_var      <- params$outcome_var
 
+  df <- encode_unit_ids(df, id_var)
   cohort_sizes <- summarize_cohort_sizes(df, treat_timing_var, id_var)
   df <- coerce_never_treated_for_estimator(df, treat_timing_var, "did2s")
 
-  # Synthesize binary treat column if needed
   g <- df[[treat_timing_var]]
   t <- df[[time_var]]
-  df$.did2s_treat <- as.integer(is.finite(g) & g > 0 & t >= g)
-
-  # Relative time for event-study second stage; extreme times beyond min_e/max_e
-  # are mapped to Inf (absorbed into reference).
-  df$.did2s_rel <- ifelse(is.finite(g) & g > 0, as.numeric(t) - as.numeric(g), Inf)
-  if (!is.null(params$min_e)) {
-    df$.did2s_rel[df$.did2s_rel < as.numeric(params$min_e)] <- Inf
-  }
-  if (!is.null(params$max_e)) {
-    df$.did2s_rel[df$.did2s_rel > as.numeric(params$max_e)] <- Inf
-  }
+  df[[DID2S_TREAT_COL]] <- as.integer(is.finite(g) & g > 0 & t >= g)
+  df[[DID2S_REL_COL]]   <- did2s_relative_time(g, t, params$min_e, params$max_e)
+  n_window_dropped <- sum(is.na(df[[DID2S_REL_COL]]))
 
   cluster_var <- params$cluster_var
   if (is.null(cluster_var) || !nzchar(cluster_var)) cluster_var <- id_var
 
   fe <- sprintf("%s + %s", id_var, time_var)
-  rhs1 <- if (length(params$xformla_vars) > 0) {
-    paste(params$xformla_vars, collapse = " + ")
-  } else {
-    "0"
-  }
-  first_stage  <- stats::as.formula(sprintf("~ %s | %s", rhs1, fe))
-  second_stage <- stats::as.formula("~ i(.did2s_rel, ref = c(-1, Inf))")
+  cov_terms <- covariate_terms(df, id_var, time_var, params$xformla_vars)
+  rhs1 <- if (length(cov_terms$terms) > 0) paste(cov_terms$terms, collapse = " + ") else "0"
+  first_stage <- stats::as.formula(sprintf("~ %s | %s", rhs1, fe))
 
-  d2_args <- list(
-    data         = df,
-    yname        = outcome_var,
-    first_stage  = first_stage,
-    second_stage = second_stage,
-    treatment    = ".did2s_treat",
-    cluster_var  = cluster_var
-  )
-  if (!is.null(params$weights_var) && nzchar(params$weights_var)) {
-    d2_args$weights <- params$weights_var
-  }
-
-  model <- do.call(did2s::did2s, d2_args)
+  model <- run_did2s(df, outcome_var, first_stage,
+                     stats::as.formula(sprintf("~ i(%s, ref = c(-1, Inf))", DID2S_REL_COL)),
+                     cluster_var, params$weights_var)
+  static <- run_did2s(df, outcome_var, first_stage,
+                      stats::as.formula(sprintf("~ i(%s, ref = 0)", DID2S_TREAT_COL)),
+                      cluster_var, params$weights_var)
 
   coefs <- stats::coef(model)
-  V <- stats::vcov(model)
-  nms <- names(coefs)
-  event_time_all <- parse_event_times(nms)
+  V <- as.matrix(stats::vcov(model))
+  event_time_all <- parse_event_times(names(coefs))
   keep <- !is.na(event_time_all)
-  coefs <- coefs[keep]; nms <- nms[keep]
-  if (nrow(as.matrix(V)) == length(keep)) V <- as.matrix(V)[keep, keep, drop = FALSE]
+  coefs <- coefs[keep]
+  V <- V[keep, keep, drop = FALSE]
   event_time <- event_time_all[keep]
-  se <- sqrt(diag(as.matrix(V)))
 
   mask <- trim_event_window(event_time, params$min_e, params$max_e)
   event_time <- event_time[mask]
   estimate   <- as.numeric(coefs[mask])
-  se_trim    <- as.numeric(se[mask])
+  V_trim     <- V[mask, mask, drop = FALSE]
+  se_trim    <- sqrt(diag(V_trim))
 
-  post <- which(event_time >= 0)
-  if (length(post) > 0) {
-    att <- mean(estimate[post])
-    V_post <- as.matrix(V)[mask, mask, drop = FALSE][post, post, drop = FALSE]
-    se_overall <- sqrt(sum(V_post) / (length(post) * length(post)))
-  } else {
-    att <- NA_real_
-    se_overall <- NA_real_
+  # Overall ATT = did2s's own static second stage (treated vs. imputed Y(0)).
+  att <- as.numeric(stats::coef(static)[1])
+  se_overall <- as.numeric(sqrt(diag(as.matrix(stats::vcov(static))))[1])
+
+  warnings_vec <- c(collinearity_warning(model, "did2s"), pre_period_caveat("did2s"))
+  if (n_window_dropped > 0) {
+    warnings_vec <- c(warnings_vec, sprintf(
+      "%d treated observation(s) outside the event window [%s, %s] were dropped from the event-study regression (not pooled into the reference group).",
+      n_window_dropped, format(params$min_e %||% "-Inf"), format(params$max_e %||% "Inf")))
   }
-
-  warnings_vec <- character()
   # PSD check on the trimmed VCOV (see est_sa for rationale).
-  V_trim <- as.matrix(V)[mask, mask, drop = FALSE]
   vcov_check <- check_vcov_psd(V_trim)
   if (!isTRUE(vcov_check$psd)) {
     warnings_vec <- c(warnings_vec,
@@ -524,6 +609,11 @@ est_did2s <- function(df, schema, params, handle_id) {
     n_units            = length(unique(df[[id_var]])),
     n_cohorts          = length(cohort_sizes),
     control_group      = "notyettreated",
+    covariate_treatment = covariate_treatment(
+      if (length(params$xformla_vars) > 0) "direct_or_interacted_with_time" else "none",
+      cov_terms),
+    overall_source     = "did2s_static_second_stage",
+    n_event_window_dropped = as.integer(n_window_dropped),
     cohort_sizes       = cohort_sizes,
     small_cohorts      = small_cohorts,
     reliability_notes  = as.list(reliability_notes),
@@ -550,11 +640,17 @@ est_staggered <- function(df, schema, params, handle_id) {
     stop("staggered does not support sampling weights. Use CS or did2s instead.", call. = FALSE)
   }
 
+  if (length(params$xformla_vars) > 0) {
+    stop("staggered has no covariate support, so xformla_vars would be ignored. Use CS (doubly robust), SA, did2s or BJS for covariate adjustment, or drop xformla_vars.",
+         call. = FALSE)
+  }
+
   id_var           <- schema$id_var
   time_var         <- schema$time_var
   treat_timing_var <- schema$treat_timing_var
   outcome_var      <- params$outcome_var
 
+  df <- encode_unit_ids(df, id_var)
   cohort_sizes <- summarize_cohort_sizes(df, treat_timing_var, id_var)
   df <- coerce_never_treated_for_estimator(df, treat_timing_var, "staggered")
 
@@ -586,7 +682,7 @@ est_staggered <- function(df, schema, params, handle_id) {
   # a single-cohort subset where both reduce to 0). seq.int(a, b) with a > b
   # produces a descending sequence which staggered::staggered interprets as
   # nonsense. Detect and skip the eventstudy call with a warning.
-  warnings_stag <- character()
+  warnings_stag <- pre_period_caveat("staggered")
   es_res <- NULL
   if (min_rel > max_rel) {
     warnings_stag <- c(warnings_stag, sprintf(
@@ -603,7 +699,13 @@ est_staggered <- function(df, schema, params, handle_id) {
       estimand  = "eventstudy",
       eventTime = seq.int(min_rel, max_rel)
     )
-    es_res <- tryCatch(do.call(staggered::staggered, es_args), error = function(e) NULL)
+    es_res <- tryCatch(
+      do.call(staggered::staggered, es_args),
+      error = function(e) {
+        warnings_stag <<- c(warnings_stag, sprintf(
+          "staggered event study failed and was skipped: %s", conditionMessage(e)))
+        NULL
+      })
   }
 
   if (is.null(es_res)) {
@@ -637,6 +739,7 @@ est_staggered <- function(df, schema, params, handle_id) {
     n_units            = length(unique(df[[id_var]])),
     n_cohorts          = length(cohort_sizes),
     control_group      = "notyettreated",
+    covariate_treatment = covariate_treatment("not_supported"),
     cohort_sizes       = cohort_sizes,
     small_cohorts      = small_cohorts,
     reliability_notes  = as.list(reliability_notes),
@@ -652,7 +755,34 @@ est_staggered <- function(df, schema, params, handle_id) {
 
 # ---- Dispatch router --------------------------------------------------------
 
+# The stored estimate carries the envelope the tool returned, so did_report and
+# its estimator-agreement table quote exactly those numbers instead of
+# recomputing them (a recomputed CS bootstrap SE differs without the seed, and
+# the BJS overall is its static ATT, not an average of event-time effects).
+ESTIMATE_ENVELOPE_ATTR <- "did_envelope"
+
 run_estimator <- function(estimator, df, schema, params, handle_id) {
+  seed <- resolve_seed(params)
+  # Always-treated units (first treated at or before the first observed
+  # period) have no untreated outcome: drop them once, for every estimator.
+  at_rows <- always_treated_rows(df, schema$time_var, schema$treat_timing_var)
+  n_always <- length(unique(df[[schema$id_var]][at_rows]))
+  if (n_always > 0) df <- df[!df[[schema$id_var]] %in% df[[schema$id_var]][at_rows], , drop = FALSE]
+  result <- dispatch_estimator(estimator, df, schema, params, handle_id)
+  result$std$metadata$seed_used <- seed
+  result$std$metadata$n_always_treated_dropped <- as.integer(n_always)
+  if (n_always > 0) {
+    result$std$metadata$warnings <- c(as.list(result$std$metadata$warnings), list(sprintf(
+      "Dropped %d always-treated unit(s) (first treated at or before the first period, so no untreated outcome is observed).",
+      n_always)))
+  }
+  stored <- result$r_object
+  attr(stored, ESTIMATE_ENVELOPE_ATTR) <- result$std
+  store_object(handle_id, stored)
+  result
+}
+
+dispatch_estimator <- function(estimator, df, schema, params, handle_id) {
   switch(estimator,
     "cs"        = est_cs(df, schema, params, handle_id),
     "sa"        = est_sa(df, schema, params, handle_id),

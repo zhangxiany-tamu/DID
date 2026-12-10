@@ -1,6 +1,6 @@
 # TwoWayFEWeights: Additional Practical Notes (Repo-Derived)
 
-This addendum captures repository details that are not duplicated in `TwoWayFEWeights.md`.
+This addendum captures repository details not covered in the quick start.
 
 ## Repository Coverage
 

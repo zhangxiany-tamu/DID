@@ -1,31 +1,33 @@
-# etwfe: Additional Practical Notes (Repo-Derived)
+# etwfe: Additional Practical Notes
 
-This addendum captures repository-specific details beyond `etwfe.md`.
+Curated notes for `etwfe`, checked against the installed help and local runs of
+`etwfe` 0.6.0 (2026-12-09). CRAN has 0.6.2, not yet validated here.
 
 ## Repository Coverage
 
 - **Repo**: [grantmcdermott/etwfe](https://github.com/grantmcdermott/etwfe)
-- Package/version: `etwfe 0.6.0`
-- Implementation assets: `R` (3 files), `man` (3), `vignettes` (1), `tests` (tinytest harness)
+- The package is intentionally narrow: `etwfe()` for estimation (passed to
+  `fixest::feols()` or `feglm()`), `emfx()` for effects via `marginaleffects`,
+  and a `plot()` method for `emfx` results.
 
-## Repo-Only Insights
+## Verified Behavior
 
-- The package is intentionally narrow: `etwfe` for estimation, `emfx` for effect extraction, `plot.emfx` for visualization.
-- Local mirror includes both `tests/` and `inst/tinytest/`, suggesting lightweight regression checks.
-- README/vignette emphasize VCOV choices and post-estimation effect extraction workflow.
+- `cgroup = "notyet"` (the default) returns event times 0 and later only;
+  `cgroup = "never"` adds leads, with `e = -1` as the reference (estimate 0).
+- On `mpdta` with `lpop`, the overall ATT is -0.0420 with `cgroup = "never"`
+  (`did::att_gt(xformla = ~lpop)` with never-treated controls gives -0.0418)
+  and -0.0506 with `"notyet"`.
+- Never-treated units may be coded 0 or `Inf` (identical estimates); `NA`
+  errors with "missing value where TRUE/FALSE needed".
+- Extra arguments such as `vcov = ~id` pass through to `fixest`.
 
-## Useful Files (on GitHub)
+## Practical Patterns
 
-- `R/etwfe.R` — Estimation wrapper
-- `R/emfx.R` — Effect extraction
-- `vignettes/etwfe.Rmd` — VCOV choices and workflow
-
-## Practical Upgrade Pattern
-
-- Keep estimation and marginal-effect extraction as separate reproducible steps (`etwfe` then `emfx`).
-- Standardize VCOV specification in project helpers for consistent reporting across models.
+- Keep estimation and effect extraction as separate steps (`etwfe`, then `emfx`).
+- Use `cgroup = "never"` whenever leads feed a pre-trend check or HonestDiD.
 
 ## Consistency Checks
 
-- Match fixed-effects structure to treatment timing and panel design.
-- Confirm event-time interpretation after any binning or reference-period choices.
+- Use only absorbing treatments; `etwfe` is not a reversible-treatment method.
+- State the comparison group with every estimate; it changes both the estimand
+  weights and whether leads exist.

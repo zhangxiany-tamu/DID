@@ -2,6 +2,8 @@
 
 Read this file first for the workflow and examples. Use installed help for version-specific arguments and available topics.
 
+**CRAN status (checked 2026-12-09)**: CRAN lists check issues in staggered that must be fixed by 2027-01-09, or the package will be archived. did2s 1.2.0 imports it. Record the installed version and check the [CRAN page](https://cran.r-project.org/package=staggered) before relying on a fresh install.
+
 ## How To Use This File
 
 - Start here for package orientation and function selection.
@@ -10,9 +12,11 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 ## Quick Workflow
 
-1. Run `balance_checks(...)` before estimating treatment effects.
-2. Estimate with `staggered(...)` and compare with `staggered_cs(...)`/`staggered_sa(...)`.
-3. Use helper builders when auditing internals or replicating formulas.
+1. Code never-treated units as `Inf`. `0` is read as a cohort (on `mpdta` the simple ATT becomes -0.370 instead of -0.047), and `NA` errors ("Can't recycle `.l[[1]]` (size 3) to match `.l[[3]]` (size 4).").
+2. Use a balanced panel: units with missing outcomes are dropped with a warning.
+3. staggered assumes that treatment timing is as good as random. Check it with `balance_checks(...)` before estimating.
+4. Estimate with `staggered(...)` and compare with `staggered_cs(...)` / `staggered_sa(...)`.
+5. Pre-period estimates (`eventTime < 0`) are not comparable placebo estimates for Steps 4-5: they rely on random timing rather than on the period before treatment. Use a CS or SA event study for pre-trend power and HonestDiD.
 
 ## Layer 5 Source (GitHub)
 
@@ -32,8 +36,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [staggered.md](staggered.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the reference manual for the version you
+plan to install on [CRAN](https://cran.r-project.org/package=staggered).
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -59,7 +63,7 @@ result_simple <- staggered(
 )
 
 # View results
-print(result_simple)
+print(result_simple)   # -0.0011 (SE 0.0021); every officer is eventually trained
 
 # Event study showing effects over time since treatment
 event_results <- staggered(
@@ -88,5 +92,5 @@ ggplot(event_results, aes(x = eventTime, y = estimate)) +
 ## Reading Strategy
 
 - Use this file to select the estimator variant quickly.
-- Use installed help for current arguments; `staggered.md` preserves the historical snapshot.
+- Use installed help for current arguments.
 - Use source references for internal matrix/variance debugging.

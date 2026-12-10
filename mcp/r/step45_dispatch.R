@@ -6,6 +6,13 @@
 # list(betahat, sigma, tVec, sigma_is_diagonal_fallback, fallback_reason).
 # ============================================================================
 
+honest_breakdown_summary <- function(out) {
+  if (!isTRUE(out$significant_original)) return("0 (original CI covers 0)")
+  bd <- format(out$breakdown_M, digits = 3)
+  if (isTRUE(out$breakdown_censored)) return(paste0(">= ", bd, " (all tested M exclude 0)"))
+  bd
+}
+
 dispatch_honest_sensitivity <- function(id, params) {
   run_with_capture(id, function() {
     event_study_id <- params$event_study_id
@@ -34,17 +41,31 @@ dispatch_honest_sensitivity <- function(id, params) {
       source_event_study = event_study_id,
       method             = out$method,
       m_column           = out$m_col,
+      reference_period   = out$ps$reference_period,
       n_pre              = out$ps$n_pre,
       n_post             = out$ps$n_post,
       robust             = robust_rows,
       original           = out$original,
-      breakdown_M        = as.numeric(out$breakdown_M)
+      target             = out$target,
+      target_label       = out$target_label,
+      l_vec              = as.list(as.numeric(out$l_vec)),
+      significant_original = out$significant_original,
+      breakdown_M        = as.numeric(out$breakdown_M),
+      breakdown_censored = out$breakdown_censored,
+      breakdown_refinement = if (is.null(out$breakdown_refinement)) NULL else
+        lapply(seq_len(nrow(out$breakdown_refinement)),
+               function(i) as.list(out$breakdown_refinement[i, ]))
     )
 
     stored <- list(
       robust        = out$robust,
       original      = out$original,
       breakdown_M   = out$breakdown_M,
+      breakdown_censored   = out$breakdown_censored,
+      significant_original = out$significant_original,
+      target        = out$target,
+      target_label  = out$target_label,
+      l_vec         = out$l_vec,
       method        = out$method,
       m_col         = out$m_col,
       n_pre         = out$ps$n_pre,
@@ -60,10 +81,10 @@ dispatch_honest_sensitivity <- function(id, params) {
           id        = handle_id,
           type      = "honest_result",
           rClass    = "honest_did_result",
-          summary   = sprintf("honest_sensitivity (%s) from %s: n_pre=%d n_post=%d breakdown=%s",
-                              out$method, event_study_id,
+          summary   = sprintf("honest_sensitivity (%s) from %s: target=%s n_pre=%d n_post=%d breakdown=%s",
+                              out$method, event_study_id, out$target,
                               out$ps$n_pre, out$ps$n_post,
-                              if (is.na(out$breakdown_M)) "robust" else sprintf("%.3f", out$breakdown_M)),
+                              honest_breakdown_summary(out)),
           sizeBytes = object_size(stored)
         )
       )
@@ -103,7 +124,6 @@ dispatch_power_analysis <- function(id, params) {
       handle              = handle_id,
       source_event_study  = event_study_id,
       reference_period    = out$reference_period,
-      alpha               = out$alpha,
       tVec                = as.list(as.integer(out$tVec)),
       detectable_slopes   = out$detectable_slopes,
       pretrends           = pretrends_payload
@@ -113,7 +133,6 @@ dispatch_power_analysis <- function(id, params) {
       detectable_slopes = out$detectable_slopes,
       pretrends         = out$pretrends,
       reference_period  = out$reference_period,
-      alpha             = out$alpha,
       tVec              = out$tVec
     )
     class(stored) <- c("power_result", "list")

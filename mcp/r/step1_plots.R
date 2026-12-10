@@ -94,8 +94,7 @@ dispatch_plot_rollout <- function(id, params) {
     height <- params$height %||% 6
     base_title <- params$title %||% ""
 
-    plots_dir <- file.path(tempdir(), "did-mcp-plots")
-    if (!dir.exists(plots_dir)) dir.create(plots_dir, recursive = TRUE, showWarnings = FALSE)
+    plots_dir <- did_output_dir("did-mcp-plots")
 
     created <- list()
     result_plots <- list()

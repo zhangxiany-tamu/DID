@@ -7,9 +7,9 @@
 # ============================================================================
 # Classifies a panel as NO_TREATMENT / CANONICAL / STAGGERED and recommends
 # a route (NONE / CANONICAL / STAGGERED / ADVANCED). The `profile_did_design`
-# function body below is a byte-aligned copy of the skill doc at
-# skill/references/did-step-1-treatment-structure.md:34-194. Do not edit the
-# body semantically; if the skill version changes, re-sync both sides.
+# function below is a byte-aligned copy of the one in
+# skill/references/did-step-1-treatment-structure.md; change both together
+# (scripts/step1-mirror.test.mjs checks that they match).
 # ============================================================================
 
 # ## Design profile
@@ -133,12 +133,21 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     route <- "NONE"
   } else if (!is_absorbing) {
     cat("ROUTE: Advanced Methods (treatment is reversible/non-absorbing)\n")
-    cat("  -> Use DIDmultiplegt, DIDmultiplegtDYN, or etwfe\n")
+    cat("  -> Use DIDmultiplegtDYN, or fect for binary on/off treatments\n")
     cat("  -> See: did-advanced-methods.md\n")
     route <- "ADVANCED"
+  } else if (timing == "CANONICAL" && never_treated == 0) {
+    # Every unit is treated at the same date: after that date nobody is
+    # untreated, and before it nobody is treated. There is no comparison
+    # group, so a 2x2 DiD (and TWFE) is not identified.
+    cat("ROUTE: Canonical timing, but NO valid comparison group\n")
+    cat("  -> Every unit is treated at the same time and none stays untreated\n")
+    cat("     (no never-treated and no not-yet-treated units).\n")
+    cat("  -> DiD/TWFE is not identified; find a comparison group or use another design.\n")
+    route <- "NONE"
   } else if (timing == "CANONICAL") {
     cat("ROUTE: Standard 2x2 DiD\n")
-    cat("  -> TWFE is valid (single treatment date, no forbidden comparisons)\n")
+    cat("  -> TWFE is valid (single treatment date, never-treated comparison units present)\n")
     cat("  -> Still recommended: run parallel trends checks (Steps 4-5)\n")
     cat("  -> Skip Step 2 diagnostics (no staggering to diagnose)\n")
     route <- "CANONICAL"
@@ -151,14 +160,15 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     if (never_treated == 0) {
       cat("\n  WARNING: No never-treated units. Some estimators require them.\n")
       cat("  -> CS: use control_group = 'notyettreated'\n")
-      cat("  -> SA: may need last-treated cohort as reference\n")
+      cat("  -> SA: last-treated cohort is the control; drop periods from its adoption on\n")
     }
     if (!is_balanced) {
       cat("\n  WARNING: Unbalanced panel.\n")
-      cat("  -> CS (did): Handles unbalanced panels automatically (drops incomplete unit-time cells).\n")
-      cat("  -> SA (fixest): Handles unbalanced panels (uses available observations).\n")
-      cat("  -> BJS (didimputation): REQUIRES balanced panel; balance first or skip BJS.\n")
-      cat("  -> Gardner (did2s): Handles unbalanced panels.\n")
+      cat("  -> CS (did): drops every unit with a missing period; allow_unbalanced_panel = TRUE keeps them\n")
+      cat("     but uses noisier repeated cross-section estimators.\n")
+      cat("  -> SA (fixest), BJS (didimputation), Gardner (did2s): use the available observations.\n")
+      cat("  -> staggered: drops every unit with a missing period (with a warning).\n")
+      cat("  -> Bacon decomposition (Step 2) needs a balanced panel.\n")
     }
     route <- "STAGGERED"
   }
@@ -173,6 +183,7 @@ profile_did_design <- function(data, id_var, time_var, treat_timing_var, treat_v
     is_absorbing = is_absorbing,
     ever_treated = ever_treated,
     never_treated = never_treated,
+    has_comparison_group = never_treated > 0 || n_cohorts > 1,
     cohort_dates = treat_dates
   ))
 }
@@ -216,6 +227,7 @@ dispatch_profile_design <- function(id, params) {
       ever_treated      = prof$ever_treated,
       never_treated     = prof$never_treated,
       has_never_treated = isTRUE(prof$never_treated > 0),
+      has_comparison_group = isTRUE(prof$has_comparison_group),
       cohort_dates      = as.list(cohort_dates)
     )
 

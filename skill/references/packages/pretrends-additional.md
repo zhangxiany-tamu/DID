@@ -1,6 +1,6 @@
 # pretrends: Additional Practical Notes (Repo-Derived)
 
-This addendum contains repository-level details not duplicated in `pretrends.md`.
+This addendum contains repository-level details not covered in the quick start.
 
 ## Repository Coverage
 

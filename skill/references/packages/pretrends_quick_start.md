@@ -1,5 +1,14 @@
 # pretrends: Quick Start
 
+## Contents
+
+- [How To Use This File](#how-to-use-this-file)
+- [Quick Workflow](#quick-workflow)
+- [Layer 5 Source (GitHub)](#layer-5-source-github)
+- [Installed Help Topics](#installed-help-topics)
+- [Common Use Case Example](#common-use-case-example)
+- [Reading Strategy](#reading-strategy)
+
 Read this file first for the workflow and examples. Use installed help for version-specific arguments and available topics.
 
 ## How To Use This File
@@ -10,10 +19,11 @@ Read this file first for the workflow and examples. Use installed help for versi
 
 ## Quick Workflow
 
-1. Use `slope_for_power(...)` for detectable-trend calibration.
-2. Run `pretrends(...)` with a hypothesized violation vector.
-3. Use the NIS helper functions for analytical power diagnostics.
-4. Report detectable slope alongside pre-trend p-values.
+1. Install from GitHub (pretrends is not on CRAN): `remotes::install_github("jonathandroth/pretrends")`.
+2. Use `slope_for_power(...)` for the linear trend a pre-test would detect with a given power. Pass `referencePeriod` explicitly: the event study's omitted period (-1, or -1 - anticipation for CS). The default 0 is wrong for event studies normalized at -1.
+3. Run `pretrends(...)` with a hypothesized violation `deltatrue = slope * (tVec - referencePeriod)`, which is 0 at the reference period.
+4. The pre-test behind both functions rejects when any pre-period coefficient has |t| > 1.96. It is not a joint Wald test, and there is no `alpha` argument.
+5. Report the detectable slope alongside the pre-trend p-values.
 
 ## Layer 5 Source (GitHub)
 
@@ -33,8 +43,8 @@ The first command lists help topics and aliases from your installed version.
 The second reads one topic with its version, library path, and recorded Git SHA.
 Use `--lib /path/to/R/library` to select a library explicitly.
 
-If R or the package is unavailable, [pretrends.md](pretrends.md) remains a historical
-reference snapshot; its version may differ from the analysis environment.
+Without a local installation, read the help pages in the GitHub
+[`man/`](https://github.com/jonathandroth/pretrends/tree/master/man) folder.
 See the [package index](../package-index.md) for the supported inventory and
 [package maintenance guide](../../PACKAGE_MAINTENANCE.md) for version checks.
 
@@ -58,7 +68,7 @@ slope50 <- slope_for_power(
   tVec = tVec,
   referencePeriod = referencePeriod
 )
-cat("Linear trend slope detectable with 50% power:", round(slope50, 4), "\n")
+cat("Linear trend slope detectable with 50% power:", round(slope50, 4), "\n")   # 0.052
 
 # Step 2: Full power analysis — given this hypothesized violation,
 # what is the power, Bayes factor, and conditional bias?
@@ -67,12 +77,12 @@ pretrendsResults <- pretrends(
   sigma = sigma,
   tVec = tVec,
   referencePeriod = referencePeriod,
-  deltatrue = slope50 * tVec     # hypothesized linear violation
+  deltatrue = slope50 * (tVec - referencePeriod)   # linear trend, 0 at the reference
 )
 
 # Key outputs from df_power:
 cat(sprintf("Power of pre-test: %.1f%%\n",
-            100 * pretrendsResults$df_power$Power))
+            100 * pretrendsResults$df_power$Power))   # 50.0% (78% with slope50 * tVec)
 cat(sprintf("Bayes factor: %.3f\n",
             pretrendsResults$df_power$Bayes.Factor))
 
@@ -96,5 +106,5 @@ data.frame(Power = power_levels, Detectable_Slope = round(slopes, 4))
 ## Reading Strategy
 
 - Use this file to pick the right power function.
-- Use installed help for current arguments; `pretrends.md` preserves the historical snapshot.
+- Use installed help for current arguments.
 - Use source references when validating matrix alignment and numerical routines.

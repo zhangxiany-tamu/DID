@@ -1,587 +1,370 @@
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+// Shared DID Examples data access and the one benchmark table used by every
+// real-data audit (MCP matrix, validate:real, skill fallback recipes).
+//
+// ## Contents
+// - [Location](#location)
+// - [Datasets](#datasets)
+// - [Shared audit settings](#shared-audit-settings)
+// - [Benchmarks](#benchmarks)
+// - [Data checks](#data-checks)
+// - [Preparation](#preparation)
 
-export const DEFAULT_EXAMPLES_DIR = "/Users/xianyangzhang/My Drive/DID Examples";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readCsvWithHeader, writeCsv } from "./csv-utils.mjs";
+import { EXAMPLE_TRANSFORMS } from "./did-examples-prepare.mjs";
 
-export const EXAMPLE_DATASET_ORDER = [
-  "medicaid-insurance",
-  "medicaid-mortality",
-  "teacher-bargaining",
-  "divorce-laws",
-  "sentencing-laws",
-  "bank-deregulation",
-];
+export { fmt, num, parseCsv, readCsv, writeCsv, csvEscape } from "./csv-utils.mjs";
 
-export const EXAMPLE_TITLES = {
-  "medicaid-insurance": "Medicaid Insurance Coverage",
-  "medicaid-mortality": "Medicaid Mortality",
-  "teacher-bargaining": "Teacher Collective Bargaining",
-  "divorce-laws": "Unilateral Divorce Laws",
-  "sentencing-laws": "Sentencing Enhancements",
-  "bank-deregulation": "Bank Deregulation",
-};
-
-export function parseCsv(text) {
-  const rows = [];
-  let row = [];
-  let field = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        field += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-    if (ch === '"') inQuotes = true;
-    else if (ch === ",") {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-    } else if (ch !== "\r") {
-      field += ch;
-    }
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
   }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  if (rows.length === 0) return [];
-  const header = rows[0];
-  return rows.slice(1).filter((r) => r.some((v) => v !== "")).map((r) => {
-    const obj = {};
-    for (let i = 0; i < header.length; i += 1) obj[header[i]] = r[i] ?? "";
-    return obj;
-  });
+  return value;
 }
 
-export function readCsv(path) {
-  return parseCsv(readFileSync(path, "utf8"));
+// ## Location
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// Gitignored default; the data are not distributed with this repository.
+export const DEFAULT_EXAMPLES_DIR = join(REPO_ROOT, "validation-data", "did-examples");
+export const EXAMPLES_DIR_ENV = "DID_EXAMPLES_DIR";
+export const EXAMPLES_DIR_FLAG = "--examples-dir";
+
+// Precedence: --examples-dir, then DID_EXAMPLES_DIR, then the repo default.
+export function resolveExamplesDir({ cliValue = null, env = process.env } = {}) {
+  const chosen = cliValue || env[EXAMPLES_DIR_ENV] || null;
+  return chosen ? resolve(chosen) : DEFAULT_EXAMPLES_DIR;
 }
 
-export function csvEscape(value) {
-  const raw = value === null || value === undefined ? "" : String(value);
-  return /[",\n\r]/.test(raw) ? `"${raw.replaceAll('"', '""')}"` : raw;
-}
+// ## Datasets
 
-export function writeCsv(path, rows, columns) {
-  const lines = [columns.map(csvEscape).join(",")];
-  for (const row of rows) {
-    lines.push(columns.map((col) => csvEscape(row[col])).join(","));
-  }
-  writeFileSync(path, `${lines.join("\n")}\n`);
-}
-
-export function num(value) {
-  if (value === null || value === undefined) return NaN;
-  const s = String(value).trim();
-  if (s === "" || s.toUpperCase() === "NA" || s === ".") return NaN;
-  return Number(s);
-}
-
-export function fmt(value, digits = 4) {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value.toFixed(digits)
-    : "NA";
-}
-
-export function uniqueSorted(values) {
-  return [...new Set(values)].sort((a, b) => String(a).localeCompare(String(b)));
-}
-
-export function addMappedId(rows, sourceCol, targetCol) {
-  const values = uniqueSorted(rows.map((r) => r[sourceCol]));
-  const ids = new Map(values.map((v, i) => [v, String(i + 1)]));
-  for (const row of rows) row[targetCol] = ids.get(row[sourceCol]);
-}
-
-export function countBy(rows, keyFn) {
-  const counts = new Map();
-  for (const row of rows) {
-    const key = keyFn(row);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  return counts;
-}
-
-export function weightedMean(rows, valueCol, weightCol) {
-  let numerator = 0;
-  let denominator = 0;
-  for (const row of rows) {
-    const value = num(row[valueCol]);
-    const weight = num(row[weightCol]);
-    if (Number.isFinite(value) && Number.isFinite(weight) && weight > 0) {
-      numerator += value * weight;
-      denominator += weight;
-    }
-  }
-  return denominator > 0 ? numerator / denominator : NaN;
-}
-
-function assertSource(path) {
-  if (!existsSync(path)) throw new Error(`missing source CSV: ${path}`);
-}
-
-function prepareMedicaidInsurance(examplesDir, tmpDir) {
-  const source = join(examplesDir, "medicaid-insurance", "ehec_data.csv");
-  assertSource(source);
-  const rows = readCsv(source);
-  addMappedId(rows, "stfips", "state_id");
-  for (const row of rows) {
-    const g = num(row.yexp2);
-    const year = num(row.year);
-    row.yexp2_clean = Number.isFinite(g) ? String(g) : "";
-    row.treat_post = Number.isFinite(g) && year >= g ? "1" : "0";
-    row.dr_treated_2014 = g === 2014 ? "1" : "0";
-  }
-  const path = join(tmpDir, "medicaid-insurance.csv");
-  writeCsv(path, rows, [
-    "state_id",
-    "stfips",
-    "year",
-    "dins",
-    "yexp2_clean",
-    "treat_post",
-    "dr_treated_2014",
-    "W",
-  ]);
-  return {
+// `columns` are the source columns the preparation reads. `source` stays null
+// because this repository does not record where the files were obtained.
+export const EXAMPLE_DATASETS = deepFreeze([
+  {
     name: "medicaid-insurance",
-    title: EXAMPLE_TITLES["medicaid-insurance"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "state_id",
-      time_var: "year",
-      treat_timing_var: "yexp2_clean",
-      treat_var: "treat_post",
-      outcome_var: "dins",
-    },
-    drdid: {
-      outcome_var: "dins",
-      treated_var: "dr_treated_2014",
-      time_values: [2013, 2014],
-      weights_var: "W",
-    },
-    skill: {
-      csv: path,
-      id_var: "state_id",
-      time_var: "year",
-      gname_var: "yexp2_clean",
-      treat_post_var: "treat_post",
-      outcome_var: "dins",
-      control_group: "notyettreated",
-      weights_var: "W",
-      has_never_treated: true,
-    },
-  };
+    title: "Medicaid Insurance Coverage",
+    file: "medicaid-insurance/ehec_data.csv",
+    columns: ["stfips", "year", "dins", "yexp2", "W"],
+    source: null,
+    panel: { id: "state_id", time: "year", gname: "yexp2_clean", treat: "treat_post", outcome: "dins" },
+    drTreated: "dr_treated_2014",
+    output: ["state_id", "stfips", "year", "dins", "yexp2_clean", "treat_post", "dr_treated_2014", "W"],
+    note: "State-year panel; state identifiers mapped to numeric IDs, survey weights kept, absorbing post-expansion treatment derived from the first expansion year.",
+  },
+  {
+    name: "medicaid-mortality",
+    title: "Medicaid Mortality",
+    file: "medicaid-mortality/county_mortality_data.csv",
+    columns: ["stfips", "state", "year", "yaca", "crude_rate_20_64", "population_20_64"],
+    source: null,
+    panel: { id: "state_id", time: "year", gname: "first_treat", treat: "treat_post", outcome: "mortality_rate" },
+    drTreated: "dr_treated_2014",
+    output: ["state_id", "state", "year", "mortality_rate", "first_treat", "treat_post", "dr_treated_2014", "pop_weight"],
+    note: "County mortality aggregated to a state-year panel of population-weighted rates; states 10, 11, 25, 36 and 50 excluded; 2014/2015/2016/2019 expansion cohorts kept, others never treated.",
+  },
+  {
+    name: "teacher-bargaining",
+    title: "Teacher Collective Bargaining",
+    file: "teacher-bargaining/paglayan_dataset.csv",
+    columns: ["State", "year", "lnppexpend", "YearCBrequired"],
+    source: null,
+    panel: { id: "state_id", time: "year", gname: "g_clean", treat: "treat_post", outcome: "lnppexpend" },
+    drTreated: "dr_treated",
+    output: ["state_id", "State", "year", "lnppexpend", "g_clean", "treat_post", "dr_treated"],
+    note: "1959-1990 state-year panel with finite log spending and absorbing collective-bargaining timing.",
+  },
+  {
+    name: "divorce-laws",
+    title: "Unilateral Divorce Laws",
+    file: "divorce-laws/divorce_data.csv",
+    columns: ["st", "year", "div_rate", "lfdivlaw", "stpop"],
+    source: null,
+    panel: { id: "state_id", time: "year", gname: "g_clean", treat: "treat_post", outcome: "div_rate" },
+    drTreated: "dr_treated",
+    output: ["state_id", "st", "year", "div_rate", "g_clean", "treat_post", "dr_treated", "stpop"],
+    note: "Balanced 1968-1985 state-year subset without AK and OK; the 2000 never-treated sentinel becomes missing timing.",
+  },
+  {
+    name: "sentencing-laws",
+    title: "Sentencing Enhancements",
+    file: "sentencing-laws/sentencing_data.csv",
+    columns: ["state_fips", "state_name", "year", "lnpcrrobgun", "treatment_year"],
+    source: null,
+    panel: { id: "state_fips", time: "year", gname: "g_clean", treat: "treat_absorbing", outcome: "lnpcrrobgun" },
+    drTreated: "dr_treated",
+    output: ["state_fips", "state_name", "year", "lnpcrrobgun", "g_clean", "treat_absorbing", "dr_treated"],
+    note: "Complete-state panel with finite log gun-robbery rates; first treated year = adoption year + 1.",
+  },
+  {
+    name: "bank-deregulation",
+    title: "Bank Deregulation",
+    file: "bank-deregulation/bank_deregulation_data.csv",
+    columns: ["statefip", "state", "wrkyr", "gini", "branch_reform"],
+    source: null,
+    panel: { id: "statefip", time: "wrkyr", gname: "branch_g", treat: "treat_intra", outcome: "log_gini" },
+    drTreated: "dr_treated",
+    output: ["statefip", "state", "wrkyr", "log_gini", "branch_g", "treat_intra", "dr_treated"],
+    note: "Baker-style state-year sample through 1998 with positive Gini (logged); states that reformed before 1977 dropped; the 1999 adopter (Iowa) is the only never-treated unit.",
+  },
+]);
+
+export const EXAMPLE_DATASET_ORDER = Object.freeze(EXAMPLE_DATASETS.map((d) => d.name));
+const DATASETS_BY_NAME = new Map(EXAMPLE_DATASETS.map((d) => [d.name, d]));
+
+export function exampleDataset(name) {
+  const spec = DATASETS_BY_NAME.get(name);
+  if (!spec) {
+    throw new Error(`unknown DID example dataset: ${name} (expected one of ${EXAMPLE_DATASET_ORDER.join(", ")})`);
+  }
+  return spec;
 }
 
-function prepareMedicaidMortality(examplesDir, tmpDir) {
-  const source = join(examplesDir, "medicaid-mortality", "county_mortality_data.csv");
-  assertSource(source);
-  const excluded = new Set(["10", "11", "25", "36", "50"]);
-  const countyRows = readCsv(source).filter((row) =>
-    !excluded.has(String(num(row.stfips))) &&
-    Number.isFinite(num(row.crude_rate_20_64)));
-  const groups = new Map();
-  for (const row of countyRows) {
-    const key = `${row.stfips}::${row.year}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
+// ## Shared audit settings
+
+// Every audit sends these settings, so all three score the same estimands.
+export const AUDIT_SETTINGS = deepFreeze({
+  estimators: ["cs", "sa", "bjs", "did2s", "staggered"],
+  // `staggered` has no sampling-weights support; every other estimator is weighted.
+  weightedEstimators: ["cs", "sa", "bjs", "did2s"],
+  estimateWindow: { min_e: -10, max_e: 10 },
+  eventStudyWindow: { min_e: -5, max_e: 5 },
+  eventStudyEstimatorPreference: ["sa", "cs", "bjs"],
+  compareEstimators: ["sa", "did2s"],
+  // CS overall ATT is aggte(type = "simple"); event studies use a universal base.
+  csAggregation: "simple",
+  csBasePeriod: "universal",
+  powerTargets: [0.5, 0.8],
+  // HonestDiD (relative magnitudes) on the SA event study: the average of the
+  // first `honestMaxPostPeriods` post-period effects, with at most
+  // `honestMaxPrePeriods` pre periods (the MCP's defaults, pinned explicitly).
+  honestTarget: "post_average",
+  honestMbarGrid: [0, 0.5, 1, 1.5, 2, 3, 4, 5],
+  honestMaxPrePeriods: 5,
+  honestMaxPostPeriods: 5,
+  // Bisection steps that refine breakdown_M between the last excluding and the
+  // first covering grid value (mcp/r/step5_sensitivity.R BREAKDOWN_BISECTION_STEPS).
+  honestBisectionSteps: 6,
+});
+
+// ## Benchmarks
+
+export const TWFE_SEVERITY_LEVELS = Object.freeze(["MINIMAL", "MILD", "MODERATE", "SEVERE"]);
+
+// The one benchmark table. CS ranges score the weighted aggte(type = "simple")
+// ATT; `csCiCoversZero` null means unchecked. TWFE sets never start below the
+// band implied by each panel's Bacon forbidden-comparison share (Medicaid
+// insurance 5.8%, mortality 5.6%, teacher 21.9%, divorce 20.6%, sentencing
+// 14.4%, bank 56.7%; bacondecomp 0.1.1 on the prepared panels).
+// `allowedEstimatorFailures` documents the only estimator failure an audit may
+// accept for a dataset.
+export const EXAMPLE_BENCHMARKS = deepFreeze({
+  "medicaid-insurance": {
+    expected: "positive insurance-coverage ATT; minimal or mild TWFE risk",
+    weightsVar: "W",
+    csControlGroup: "notyettreated",
+    csAttRange: [0.04, 0.10],
+    csCiCoversZero: false,
+    twfeSeverity: ["MINIMAL", "MILD"],
+    hasNeverTreated: true,
+    honestBreakdownInGrid: true,
+    allowedEstimatorFailures: {},
+  },
+  "medicaid-mortality": {
+    expected: "finite mortality estimates (sign differs weighted vs unweighted); TWFE risk below severe",
+    weightsVar: "pop_weight",
+    csControlGroup: "notyettreated",
+    csAttRange: null,
+    csCiCoversZero: null,
+    twfeSeverity: ["MINIMAL", "MILD", "MODERATE"],
+    hasNeverTreated: true,
+    honestBreakdownInGrid: false,
+    allowedEstimatorFailures: {},
+  },
+  "teacher-bargaining": {
+    expected: "qualitatively null spending effect; at least mild TWFE risk",
+    weightsVar: null,
+    csControlGroup: "nevertreated",
+    csAttRange: [-0.08, 0.08],
+    csCiCoversZero: true,
+    twfeSeverity: ["MILD", "MODERATE", "SEVERE"],
+    hasNeverTreated: true,
+    honestBreakdownInGrid: false,
+    allowedEstimatorFailures: {},
+  },
+  "divorce-laws": {
+    expected: "finite divorce-rate estimates; at least mild TWFE risk",
+    weightsVar: "stpop",
+    csControlGroup: "notyettreated",
+    csAttRange: null,
+    csCiCoversZero: null,
+    twfeSeverity: ["MILD", "MODERATE", "SEVERE"],
+    hasNeverTreated: true,
+    honestBreakdownInGrid: false,
+    allowedEstimatorFailures: {},
+  },
+  "sentencing-laws": {
+    expected: "negative or near-zero gun-robbery ATT; TWFE risk below severe",
+    weightsVar: null,
+    csControlGroup: "nevertreated",
+    csAttRange: [-0.5, 0.05],
+    csCiCoversZero: null,
+    twfeSeverity: ["MINIMAL", "MILD", "MODERATE"],
+    hasNeverTreated: true,
+    honestBreakdownInGrid: false,
+    allowedEstimatorFailures: {},
+  },
+  "bank-deregulation": {
+    expected: "finite robust estimates; moderate or severe TWFE risk",
+    weightsVar: null,
+    csControlGroup: "notyettreated",
+    csAttRange: null,
+    csCiCoversZero: null,
+    twfeSeverity: ["MODERATE", "SEVERE"],
+    // Iowa (1999 reform) is never treated within the 1977-1998 sample.
+    hasNeverTreated: true,
+    honestBreakdownInGrid: false,
+    allowedEstimatorFailures: {
+      sa: "Sun-Abraham may be rank deficient: the only never-treated unit is Iowa",
+    },
+  },
+});
+
+export function exampleBenchmark(name) {
+  const bench = EXAMPLE_BENCHMARKS[name];
+  if (!bench) throw new Error(`no benchmark for DID example dataset: ${name}`);
+  return bench;
+}
+
+// Estimator-specific weights: `staggered` cannot take sampling weights.
+export function weightsFor(name, estimator) {
+  const { weightsVar } = exampleBenchmark(name);
+  return weightsVar && AUDIT_SETTINGS.weightedEstimators.includes(estimator) ? weightsVar : null;
+}
+
+// ## Data checks
+
+export class ExampleDataError extends Error {
+  constructor(message, details) {
+    super(message);
+    this.name = "ExampleDataError";
+    this.details = details;
   }
-  const rows = [];
-  for (const groupRows of groups.values()) {
-    const first = groupRows[0];
-    const year = num(first.year);
-    const yaca = num(first.yaca);
-    const cohort = [2014, 2015, 2016, 2019].includes(yaca) ? yaca : NaN;
-    const pop = groupRows.reduce((sum, row) => {
-      const value = num(row.population_20_64);
-      return sum + (Number.isFinite(value) ? value : 0);
-    }, 0);
-    rows.push({
-      state_id: String(first.stfips),
-      state: first.state,
-      year: String(year),
-      mortality_rate: String(weightedMean(groupRows, "crude_rate_20_64", "population_20_64")),
-      first_treat: Number.isFinite(cohort) ? String(cohort) : "",
-      treat_post: Number.isFinite(cohort) && year >= cohort ? "1" : "0",
-      dr_treated_2014: cohort === 2014 ? "1" : "0",
-      pop_weight: String(pop),
+}
+
+export function findMissingExampleFiles(examplesDir, names = EXAMPLE_DATASET_ORDER) {
+  return names.map(exampleDataset)
+    .map((spec) => ({ ...spec, path: join(examplesDir, spec.file) }))
+    .filter((spec) => !existsSync(spec.path));
+}
+
+export function describeExpectedFiles(specs = EXAMPLE_DATASETS) {
+  return specs.map((spec) => `  - ${spec.file}  (columns: ${spec.columns.join(", ")}; ` +
+    `public source: ${spec.source ?? "not recorded in this repository"})`);
+}
+
+export function missingDataMessage(examplesDir, missing) {
+  return [
+    `DID Examples data missing from ${examplesDir}.`,
+    `Missing ${missing.length} of ${EXAMPLE_DATASETS.length} expected source CSVs:`,
+    ...describeExpectedFiles(missing),
+    `Point the audits at a copy with ${EXAMPLES_DIR_FLAG} PATH or ${EXAMPLES_DIR_ENV}=PATH, ` +
+      `or place the files under ${DEFAULT_EXAMPLES_DIR} (gitignored).`,
+    "The data are not distributed with this repository.",
+  ].join("\n");
+}
+
+// Throws ExampleDataError listing every missing file before any work starts.
+export function assertExampleData(examplesDir, names = EXAMPLE_DATASET_ORDER) {
+  const missing = findMissingExampleFiles(examplesDir, names);
+  if (missing.length > 0) {
+    throw new ExampleDataError(missingDataMessage(examplesDir, missing), {
+      examplesDir,
+      missing: missing.map((spec) => spec.file),
     });
   }
-  rows.sort((a, b) => Number(a.state_id) - Number(b.state_id) || Number(a.year) - Number(b.year));
-  const path = join(tmpDir, "medicaid-mortality.csv");
-  writeCsv(path, rows, [
-    "state_id",
-    "state",
-    "year",
-    "mortality_rate",
-    "first_treat",
-    "treat_post",
-    "dr_treated_2014",
-    "pop_weight",
-  ]);
-  return {
-    name: "medicaid-mortality",
-    title: EXAMPLE_TITLES["medicaid-mortality"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "state_id",
-      time_var: "year",
-      treat_timing_var: "first_treat",
-      treat_var: "treat_post",
-      outcome_var: "mortality_rate",
-    },
-    drdid: {
-      outcome_var: "mortality_rate",
-      treated_var: "dr_treated_2014",
-      time_values: [2013, 2014],
-      weights_var: "pop_weight",
-    },
-    skill: {
-      csv: path,
-      id_var: "state_id",
-      time_var: "year",
-      gname_var: "first_treat",
-      treat_post_var: "treat_post",
-      outcome_var: "mortality_rate",
-      control_group: "notyettreated",
-      weights_var: "pop_weight",
-      has_never_treated: true,
-    },
-  };
 }
 
-function prepareTeacherBargaining(examplesDir, tmpDir) {
-  const source = join(examplesDir, "teacher-bargaining", "paglayan_dataset.csv");
-  assertSource(source);
-  const rows = readCsv(source).filter((row) => {
-    const year = num(row.year);
-    return year >= 1959 && year <= 1990 && Number.isFinite(num(row.lnppexpend));
+function readSource(spec, path) {
+  const { header, rows } = readCsvWithHeader(path);
+  const absent = spec.columns.filter((col) => !header.includes(col));
+  if (absent.length > 0) {
+    throw new ExampleDataError(
+      `${path} lacks required column(s) ${absent.join(", ")}; expected ${spec.columns.join(", ")}.`,
+      { path, missingColumns: absent },
+    );
+  }
+  if (rows.length === 0) throw new ExampleDataError(`${path} has a header but no data rows.`, { path });
+  return rows;
+}
+
+// ## Preparation
+
+function preparedRecord(spec, { source, path, drTimes }) {
+  const bench = exampleBenchmark(spec.name);
+  const { id, time, gname, treat, outcome } = spec.panel;
+  const weights = bench.weightsVar ? { weights_var: bench.weightsVar } : {};
+  return deepFreeze({
+    name: spec.name,
+    title: spec.title,
+    source,
+    path,
+    preparationNote: spec.note,
+    expected: bench.expected,
+    loadArgs: { path, id_var: id, time_var: time, treat_timing_var: gname, treat_var: treat, outcome_var: outcome },
+    drdid: { outcome_var: outcome, treated_var: spec.drTreated, time_values: drTimes, ...weights },
+    skill: {
+      csv: path,
+      id_var: id,
+      time_var: time,
+      gname_var: gname,
+      treat_post_var: treat,
+      outcome_var: outcome,
+      control_group: bench.csControlGroup,
+      weights_var: bench.weightsVar,
+      has_never_treated: bench.hasNeverTreated,
+    },
   });
-  addMappedId(rows, "State", "state_id");
-  const gCounts = countBy(rows, (row) => String(num(row.YearCBrequired)));
-  let bestG = NaN;
-  let bestCount = -1;
-  for (const [key, count] of gCounts.entries()) {
-    const cohort = Number(key);
-    if (Number.isFinite(cohort) && cohort >= 1960 && cohort <= 1980 && count > bestCount) {
-      bestG = cohort;
-      bestCount = count;
-    }
-  }
-  for (const row of rows) {
-    const g = num(row.YearCBrequired);
-    const year = num(row.year);
-    row.g_clean = Number.isFinite(g) ? String(g) : "";
-    row.treat_post = Number.isFinite(g) && year >= g ? "1" : "0";
-    row.dr_treated = Number.isFinite(g) && g === bestG ? "1" : "0";
-  }
-  const path = join(tmpDir, "teacher-bargaining.csv");
-  writeCsv(path, rows, [
-    "state_id",
-    "State",
-    "year",
-    "lnppexpend",
-    "g_clean",
-    "treat_post",
-    "dr_treated",
-  ]);
-  const drPre = Number.isFinite(bestG) ? bestG - 1 : 1964;
-  const drPost = Number.isFinite(bestG) ? bestG : 1965;
-  return {
-    name: "teacher-bargaining",
-    title: EXAMPLE_TITLES["teacher-bargaining"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "state_id",
-      time_var: "year",
-      treat_timing_var: "g_clean",
-      treat_var: "treat_post",
-      outcome_var: "lnppexpend",
-    },
-    drdid: {
-      outcome_var: "lnppexpend",
-      treated_var: "dr_treated",
-      time_values: [drPre, drPost],
-    },
-    skill: {
-      csv: path,
-      id_var: "state_id",
-      time_var: "year",
-      gname_var: "g_clean",
-      treat_post_var: "treat_post",
-      outcome_var: "lnppexpend",
-      control_group: "nevertreated",
-      weights_var: "",
-      has_never_treated: true,
-    },
-  };
 }
-
-function prepareDivorceLaws(examplesDir, tmpDir) {
-  const source = join(examplesDir, "divorce-laws", "divorce_data.csv");
-  assertSource(source);
-  const raw = readCsv(source).filter((row) => {
-    const year = num(row.year);
-    return !["AK", "OK"].includes(row.st) &&
-      year >= 1968 &&
-      year <= 1985 &&
-      Number.isFinite(num(row.div_rate));
-  });
-  const nYears = uniqueSorted(raw.map((row) => row.year)).length;
-  const countsByState = countBy(raw, (row) => row.st);
-  const completeStates = new Set([...countsByState.entries()]
-    .filter(([, count]) => count === nYears)
-    .map(([state]) => state));
-  const rows = raw.filter((row) => completeStates.has(row.st));
-  addMappedId(rows, "st", "state_id");
-  const gCounts = countBy(rows, (row) => String(num(row.lfdivlaw)));
-  let bestG = NaN;
-  let bestCount = -1;
-  for (const [key, count] of gCounts.entries()) {
-    const cohort = Number(key);
-    if (Number.isFinite(cohort) && cohort >= 1969 && cohort <= 1977 && count > bestCount) {
-      bestG = cohort;
-      bestCount = count;
-    }
-  }
-  for (const row of rows) {
-    const g = num(row.lfdivlaw);
-    const year = num(row.year);
-    row.g_clean = g === 2000 ? "" : String(g);
-    row.treat_post = g !== 2000 && year >= g ? "1" : "0";
-    row.dr_treated = Number.isFinite(g) && g === bestG ? "1" : "0";
-  }
-  const path = join(tmpDir, "divorce-laws.csv");
-  writeCsv(path, rows, [
-    "state_id",
-    "st",
-    "year",
-    "div_rate",
-    "g_clean",
-    "treat_post",
-    "dr_treated",
-    "stpop",
-  ]);
-  const drPre = Number.isFinite(bestG) ? bestG - 1 : 1968;
-  const drPost = Number.isFinite(bestG) ? bestG : 1969;
-  return {
-    name: "divorce-laws",
-    title: EXAMPLE_TITLES["divorce-laws"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "state_id",
-      time_var: "year",
-      treat_timing_var: "g_clean",
-      treat_var: "treat_post",
-      outcome_var: "div_rate",
-    },
-    drdid: {
-      outcome_var: "div_rate",
-      treated_var: "dr_treated",
-      time_values: [drPre, drPost],
-      weights_var: "stpop",
-    },
-    skill: {
-      csv: path,
-      id_var: "state_id",
-      time_var: "year",
-      gname_var: "g_clean",
-      treat_post_var: "treat_post",
-      outcome_var: "div_rate",
-      control_group: "notyettreated",
-      weights_var: "stpop",
-      has_never_treated: true,
-    },
-  };
-}
-
-function prepareSentencingLaws(examplesDir, tmpDir) {
-  const source = join(examplesDir, "sentencing-laws", "sentencing_data.csv");
-  assertSource(source);
-  const complete = readCsv(source).filter((row) => Number.isFinite(num(row.lnpcrrobgun)));
-  const allYears = uniqueSorted(complete.map((row) => row.year));
-  const countsByState = countBy(complete, (row) => row.state_fips);
-  const fullStates = new Set([...countsByState.entries()]
-    .filter(([, count]) => count === allYears.length)
-    .map(([state]) => state));
-  const rows = complete.filter((row) => fullStates.has(row.state_fips));
-  const gCounts = countBy(rows, (row) => String(num(row.treatment_year)));
-  let bestG = NaN;
-  let bestCount = -1;
-  for (const [key, count] of gCounts.entries()) {
-    const cohort = Number(key);
-    if (Number.isFinite(cohort) && cohort > 1970 && count > bestCount) {
-      bestG = cohort;
-      bestCount = count;
-    }
-  }
-  for (const row of rows) {
-    const adoption = num(row.treatment_year);
-    const year = num(row.year);
-    const g = adoption > 0 ? adoption + 1 : NaN;
-    row.g_clean = Number.isFinite(g) ? String(g) : "";
-    row.treat_absorbing = Number.isFinite(g) && year >= g ? "1" : "0";
-    row.dr_treated = Number.isFinite(adoption) && adoption === bestG ? "1" : "0";
-  }
-  const path = join(tmpDir, "sentencing-laws.csv");
-  writeCsv(path, rows, [
-    "state_fips",
-    "state_name",
-    "year",
-    "lnpcrrobgun",
-    "g_clean",
-    "treat_absorbing",
-    "dr_treated",
-  ]);
-  const drPre = Number.isFinite(bestG) ? bestG : 1975;
-  const drPost = Number.isFinite(bestG) ? bestG + 1 : 1976;
-  return {
-    name: "sentencing-laws",
-    title: EXAMPLE_TITLES["sentencing-laws"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "state_fips",
-      time_var: "year",
-      treat_timing_var: "g_clean",
-      treat_var: "treat_absorbing",
-      outcome_var: "lnpcrrobgun",
-    },
-    drdid: {
-      outcome_var: "lnpcrrobgun",
-      treated_var: "dr_treated",
-      time_values: [drPre, drPost],
-    },
-    skill: {
-      csv: path,
-      id_var: "state_fips",
-      time_var: "year",
-      gname_var: "g_clean",
-      treat_post_var: "treat_absorbing",
-      outcome_var: "lnpcrrobgun",
-      control_group: "nevertreated",
-      weights_var: "",
-      has_never_treated: true,
-    },
-  };
-}
-
-function prepareBankDeregulation(examplesDir, tmpDir) {
-  const source = join(examplesDir, "bank-deregulation", "bank_deregulation_data.csv");
-  assertSource(source);
-  const raw = readCsv(source);
-  const rows = raw.filter((row) => {
-    const year = num(row.wrkyr);
-    const g = num(row.branch_reform);
-    const gini = num(row.gini);
-    return year <= 1998 && g > 1976 && Number.isFinite(gini) && gini > 0;
-  });
-  const gCounts = countBy(rows, (row) => String(num(row.branch_reform)));
-  let bestG = NaN;
-  let bestCount = -1;
-  for (const [key, count] of gCounts.entries()) {
-    const cohort = Number(key);
-    if (Number.isFinite(cohort) && cohort > 1976 && cohort <= 1998 && count > bestCount) {
-      bestG = cohort;
-      bestCount = count;
-    }
-  }
-  for (const row of rows) {
-    const g = num(row.branch_reform);
-    const year = num(row.wrkyr);
-    row.branch_g = g > 1998 ? "0" : String(g);
-    row.treat_intra = g <= 1998 && year >= g ? "1" : "0";
-    row.log_gini = String(Math.log(num(row.gini)));
-    row.dr_treated = Number.isFinite(g) && g === bestG ? "1" : "0";
-  }
-  const path = join(tmpDir, "bank-deregulation.csv");
-  writeCsv(path, rows, [
-    "statefip",
-    "state",
-    "wrkyr",
-    "log_gini",
-    "branch_g",
-    "treat_intra",
-    "dr_treated",
-  ]);
-  const drPre = Number.isFinite(bestG) ? bestG - 1 : 1978;
-  const drPost = Number.isFinite(bestG) ? bestG : 1979;
-  return {
-    name: "bank-deregulation",
-    title: EXAMPLE_TITLES["bank-deregulation"],
-    source,
-    path,
-    loadArgs: {
-      path,
-      id_var: "statefip",
-      time_var: "wrkyr",
-      treat_timing_var: "branch_g",
-      treat_var: "treat_intra",
-      outcome_var: "log_gini",
-    },
-    drdid: {
-      outcome_var: "log_gini",
-      treated_var: "dr_treated",
-      time_values: [drPre, drPost],
-    },
-    skill: {
-      csv: path,
-      id_var: "statefip",
-      time_var: "wrkyr",
-      gname_var: "branch_g",
-      treat_post_var: "treat_intra",
-      outcome_var: "log_gini",
-      control_group: "notyettreated",
-      weights_var: "",
-      has_never_treated: false,
-    },
-  };
-}
-
-const PREPARERS = {
-  "medicaid-insurance": prepareMedicaidInsurance,
-  "medicaid-mortality": prepareMedicaidMortality,
-  "teacher-bargaining": prepareTeacherBargaining,
-  "divorce-laws": prepareDivorceLaws,
-  "sentencing-laws": prepareSentencingLaws,
-  "bank-deregulation": prepareBankDeregulation,
-};
 
 export function prepareDidExampleDatasets({ examplesDir, tmpDir, names = EXAMPLE_DATASET_ORDER }) {
+  assertExampleData(examplesDir, names);
+  mkdirSync(tmpDir, { recursive: true });
   return names.map((name) => {
-    const prepare = PREPARERS[name];
-    if (!prepare) throw new Error(`unknown DID example dataset: ${name}`);
-    return prepare(examplesDir, tmpDir);
+    const spec = exampleDataset(name);
+    const source = join(examplesDir, spec.file);
+    const { rows, drTimes } = EXAMPLE_TRANSFORMS[name](readSource(spec, source));
+    const path = join(tmpDir, `${name}.csv`);
+    writeCsv(path, rows, spec.output);
+    return preparedRecord(spec, { source, path, drTimes });
   });
+}
+
+// Settings the R fallback audit needs so it fits the same estimands.
+export function skillAuditSettings() {
+  const s = AUDIT_SETTINGS;
+  return {
+    weighted_estimators: s.weightedEstimators,
+    cs_base_period: s.csBasePeriod,
+    event_window: [s.eventStudyWindow.min_e, s.eventStudyWindow.max_e],
+    power_targets: s.powerTargets,
+    honest_target: s.honestTarget,
+    mbar_grid: s.honestMbarGrid,
+    honest_max_pre: s.honestMaxPrePeriods,
+    honest_max_post: s.honestMaxPostPeriods,
+    honest_bisection_steps: s.honestBisectionSteps,
+  };
 }
 
 export function prepareSkillRecipeDatasets(options) {
+  const settings = skillAuditSettings();
   return prepareDidExampleDatasets(options).map((prepared) => ({
     name: prepared.name,
     title: prepared.title,
     ...prepared.skill,
+    settings,
   }));
 }

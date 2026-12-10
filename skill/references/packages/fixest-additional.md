@@ -27,7 +27,6 @@ This addendum records additional practical notes derived from the GitHub source 
 
 ## Useful Files
 
-- `fixest.md` in this skill — Authoritative function-level documentation
 - GitHub `R/did.R`, `R/estimation.R`, `R/VCOV.R` — Key source for deep-dives
 
 ## Practical Upgrade Pattern

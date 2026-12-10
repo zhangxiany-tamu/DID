@@ -2,8 +2,9 @@
 # did-mcp — Step 1: did_recode_never_treated
 # ============================================================================
 # Unifies never-treated coding (0 / NA / Inf / max_plus_10) so a panel can be
-# passed to the estimator that expects that convention. The recode function
-# helpers are mirrored in the skill's Step 1 never-treated coding section.
+# passed to the estimator that expects that convention. The coding helpers are
+# byte-aligned copies of the ones in the skill's Step 1 guide; change both
+# together (scripts/step1-mirror.test.mjs checks that they match).
 #
 # ## Contents
 # - [Coding helpers](#coding-helpers)
