@@ -149,16 +149,46 @@ export type RpcObjectCreated = {
 // Session State (immutable updates)
 // ----------------------------------------------------------------------------
 
+/** An input file read by an R call, hashed when the call was made. */
+export type InputFile = {
+  /** Name of the request parameter that carried the path (e.g. "path"). */
+  readonly param: string;
+  /** Absolute path as sent to R; kept in memory only, never exported. */
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+};
+
+/** One successful R call made by a tool, kept for the replay export. */
+export type RecordedCall = {
+  /** 1-based position in the session. */
+  readonly seq: number;
+  /** Tool that made the call (e.g. "did_estimate"). */
+  readonly tool: string;
+  readonly method: RpcMethod;
+  /** The params exactly as sent to R. */
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly handlesCreated: readonly string[];
+  /** R's `result`, as parsed from the response. */
+  readonly result: unknown;
+  readonly inputs: readonly InputFile[];
+  /** Set when an input file could not be hashed; the export refuses such a step. */
+  readonly inputError?: string;
+};
+
 export type SessionState = {
   readonly sessionId: string;
   readonly handles: ReadonlyMap<string, ObjectHandle>;
   readonly nextId: Readonly<Record<HandleType, number>>;
+  /** Successful replayable R calls, in order. */
+  readonly calls: readonly RecordedCall[];
 };
 
 export function createSessionState(sessionId: string): SessionState {
   return {
     sessionId,
     handles: new Map(),
+    calls: [],
     nextId: {
       panel: 0,
       design_profile: 0,

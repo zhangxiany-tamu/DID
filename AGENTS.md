@@ -66,6 +66,12 @@ three coordinated parts:
 - `install.sh` — symlinks `skill/` into `~/.claude/skills/did-analysis/`, links
   `workflow/did-pipeline.js` into `~/.claude/workflows/`, builds `mcp/`, and
   registers `did-mcp` with `claude mcp add` (`./install.sh --help`).
+  `./install.sh --check` reports missing prerequisites and writes nothing;
+  `scripts/install-check.test.mjs` tests it.
+- `docs/maintainers.md` — package documentation lookup, the validation suites and
+  regenerating the example (kept off the README front page).
+- `docs/maintenance/` — dated reviews and the listing drafts; nothing there is
+  published.
 
 ## Maintainer Read Order
 
@@ -114,6 +120,38 @@ three coordinated parts:
 
 ## Current State (2026-12-09)
 
+### Completed in 2.2.0
+
+- Practitioner fixes from the [adoption review](docs/maintenance/adoption-review-2026-12-09.md).
+  HonestDiD and the power analysis target the overall ATT by default: the post-period
+  effects weighted by treated units, which for Callaway–Sant'Anna equals `did`'s simple
+  aggregation. The power analysis reports the bias a detectable pre-trend would cause, and
+  HonestDiD notes when its fixed-weight standard error is much smaller than the
+  estimator's own.
+- Clustering: the design profile detects the level at which treatment was assigned;
+  estimates carry cluster counts and event-time composition, with notes below 10 treated
+  clusters; the skill and the workflow cluster at the assignment level.
+- `did_export_replay` (17 tools) writes an agent-free replay folder. The `mpdta` example is
+  regenerated with state clustering and ships its replay.
+- Reports open with a summary, state estimands, comparison groups and clusters, round the
+  breakdown value down, sign the negative-weight sum, and describe TWFE diagnostics as
+  comparisons; the workflow's verdict comes with conditional statements.
+- Install: `./install.sh --check` and `did_ping`'s `setup`. The README front page says the
+  steps are informed by Roth et al. (2023) and documents data flow and cost; maintainer
+  material moved to `docs/maintainers.md`. Listing drafts (nothing published) are in
+  `docs/maintenance/listings-2026-12.md`.
+- Code-review fixes: cluster counts and event-time composition describe each estimator's own
+  sample (`cs` the rows `did` kept, `staggered` the rows its balancing keeps, each saying how many
+  units were left out; `sa` the rows `feols` used), and the estimates stay those of the packages
+  called directly; Steps 4 and 5 label a target that an event window (`max_e` or
+  `max_post_periods`) cut "overall ATT over the window only" and say how to include the event
+  times left out; `did_drdid` seeds its bootstrap and has a contract test against
+  `DRDID::drdid`; the replay compares text as well as numbers (date-times masked), after one
+  path-scrubbing rule shared by TypeScript and R (`mcp/src/replay/scrub-cases.json`), refuses
+  a foreign `replay.json` and on overwrite removes only the files it wrote; the workflow checks
+  the exported primary estimate against the one the report uses; `./install.sh --check`
+  survives installer output without a summary.
+
 ### Completed in 2.1.1
 
 - `did` 2.5 compatibility. The Callaway–Sant'Anna clustered covariance follows the installed
@@ -146,19 +184,31 @@ three coordinated parts:
 
 ### Verified on 2026-12-09
 
-- `npm run build`, `npm test` (87 tests), `npm run bundle`, `npm run smoke:all` (12 estimator
-  contract groups, 22 inference contracts, core/estimator/edge smokes), `npm run smoke:recycle`
-  and `npm run test:maintenance` (103 Node tests, registry check, package-doc test) all pass
-  on Node 24 with R 4.5.2.
-- `claude plugin validate --strict` passes for both manifests; `install.sh` was tested with
-  scratch home directories.
+- `npm run build`, `npm test` (126 tests), `npm run bundle`, `npm run smoke:recycle` and
+  `npm run test:maintenance` (117 Node tests, registry check, package-doc test) pass on
+  Node 24 with R 4.5.2.
+- `npm run smoke:all` (17 estimator contract groups, 39 inference contracts, core/estimator/edge
+  smokes) passes on two R libraries: the local one (did 2.3.0, HonestDiD 0.2.6) and the
+  current CRAN releases (did 2.5.1, HonestDiD 0.2.8, fixest 0.14.2).
+- The `mpdta` example was regenerated with the current CRAN releases; its replay reran with
+  R alone and matched on all 12 steps, text as well as numbers.
+- `claude plugin validate --strict` passes for both manifests; `./install.sh --check` is
+  tested with scratch home directories; the Markdown link check passes on 75 files.
 
 ### Known Limitations
 
 - The real-data audits (`validate:real`, the MCP matrix and the skill recipe audit) need the
   six DID Examples datasets, which are not in the repository; they were not re-run for
-  2.1.0. The new negative-weight severity bands have not met real data, so expected TWFE
-  severities may need widening.
+  2.1.0 or 2.2.0. The new negative-weight severity bands have not met real data, so expected
+  TWFE severities may need widening.
+- HonestDiD holds the event-time weights fixed. With few treated clusters the cohort shares
+  are uncertain, and the breakdown value can overstate robustness (on `mpdta` by state, a
+  standard error of 0.0096 against `did`'s 0.0171). The tool notes this; it does not
+  correct it.
+- Below 10 treated clusters the tools warn, but offer no wild cluster bootstrap or
+  randomization inference.
+- The workflow's replay export and its R-fallback rules (assignment level, overall-ATT
+  weights) are tested with mocked agents only.
 - `staggered` must fix CRAN check problems by 2027-01-09 or be archived; CI installs it
   from CRAN.
 - contdid and triplediff are documented but not installed locally.
@@ -166,15 +216,16 @@ three coordinated parts:
   after a plugin install.
 - `HonestDiD_quick_start.md` still relies on `HonestDiD:::sunab_beta_vcv`.
 - `pretrends` and `synthdid` remain GitHub-only packages.
-- Some advanced-method workflows remain code-generation only; use MCP tools for covered
-  `did_*` workflow steps and fall back to step-guide R code outside that surface.
-- `etwfe`, `gsynth`, `synthdid`, and `YatchewTest` remain outside the defended P0 audit path.
+- Which methods a tool runs and tests, and which are code generation only, is in the
+  support ledger, [`skill/METHOD_MATRIX.md`](skill/METHOD_MATRIX.md).
 
 ### Next Work
 
-- Work through the [adoption review](docs/maintenance/adoption-review-2026-12-09.md):
-  install path, a replay export, the `mpdta` example's estimands and clustering, and
-  distribution.
+- Remaining [adoption review](docs/maintenance/adoption-review-2026-12-09.md) items:
+  distribution (drafts in `docs/maintenance/listings-2026-12.md`; the npm package for the
+  MCP Registry must ship the R files), a cheaper default run (one primary estimator plus a
+  justified comparison, Bacon optional), a validation report page, pilot users, and a
+  plugin install tested on a clean machine.
 - Re-run the real-data audits with the datasets, then refresh
   `skill/references/package-versions.md`.
 - Keep `skill/METHOD_MATRIX.md`, `skill/SKILL.md`, and MCP tool registration in sync

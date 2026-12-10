@@ -11,6 +11,7 @@
 # - [CS contracts](#cs-contracts)
 # - [did2s and BJS contracts](#did2s-and-bjs-contracts)
 # - [Covariates, IDs, staggered](#covariates-ids-staggered)
+# - [Clusters and event-time composition](#clusters-and-event-time-composition)
 
 # ## Setup
 # Rscript encodes spaces in the script path as "~+~" ("My Drive" ->
@@ -20,7 +21,7 @@ script_path <- gsub("~+~", " ", sub("^--file=", "", script_arg[[1]]), fixed = TR
 mcp_dir <- dirname(dirname(normalizePath(script_path, mustWork = TRUE)))
 for (file in c("object_store.R", "step1_load_panel.R", "step1_recode.R", "step1_profile.R",
                "step1_checks.R", "step3_common.R", "step3_estimators.R",
-               "step3_extractors.R", "step3_dispatch.R")) {
+               "step3_extractors.R", "step3_dispatch.R", "step6_drdid.R")) {
   source(file.path(mcp_dir, "r", file))
 }
 `%||%` <- function(x, y) if (is.null(x)) y else x
@@ -513,3 +514,174 @@ assert(min(vapply(bjs_far$std$event_study, function(r) r$event_time, 0)) <= -2 &
        length(bjs_far$std$event_study) >= length(bjs_def$std$event_study) - 1,
        "BJS min_e = -10 lost its pre-period horizons")
 cat("PASS: BJS min_e beyond the data\n")
+
+# ## Clusters and event-time composition
+# mpdta assigns treatment by state (first.treat is the state's minimum-wage
+# year): 29 states, 13 ever treated (2004: 1, 2006: 3, 2007: 9), 16 never.
+panel_st <- panel
+panel_st$state <- panel_st$countyreal %/% 1000
+sa_st <- run_estimator("sa", panel_st, schema, list(outcome_var = "lemp", cluster_var = "state"), "sa_st")
+assert(identical(sa_st$std$metadata$control_group, "nevertreated"),
+       "SA with never-treated units names them as its comparison group")
+cl <- sa_st$std$metadata$clusters
+assert(identical(cl$var, "state") && cl$n_clusters == 29L && cl$n_treated_clusters == 13L &&
+       cl$n_never_treated_clusters == 16L && identical(cl$unit_level, FALSE) && isTRUE(cl$applied),
+       "state cluster counts")
+by_cohort <- vapply(cl$treated_clusters_by_cohort, function(x) x$n_clusters, integer(1))
+assert(identical(unname(by_cohort), c(1L, 3L, 9L)), "treated states by cohort")
+comp <- sa_st$std$metadata$event_composition
+comp_at <- function(e) Filter(function(r) r$event_time == e, comp)[[1]]
+assert(comp_at(0)$n_treated_clusters == 13L && comp_at(2)$n_treated_clusters == 1L &&
+       identical(unlist(comp_at(3)$cohorts), 2004) && comp_at(3)$n_treated_units == 20L,
+       "event-time composition")
+assert(!any(vapply(comp, function(r) r$event_time == -1, logical(1))),
+       "the reference period has no composition row")
+notes_st <- unlist(sa_st$std$metadata$reliability_notes)
+assert(any(grepl("fewer than 10 treated clusters of state", notes_st)) &&
+       any(grepl("e = 2: 1", notes_st, fixed = TRUE)), "thin event times flagged")
+# Unit-level clustering on mpdta: 191 treated counties, no cluster notes.
+sa_unit <- run_estimator("sa", panel, schema, list(outcome_var = "lemp"), "sa_unit")
+cl_unit <- sa_unit$std$metadata$clusters
+assert(isTRUE(cl_unit$unit_level) && cl_unit$n_treated_clusters == 191L &&
+       !any(grepl("treated (units|clusters)", unlist(sa_unit$std$metadata$reliability_notes))),
+       "unit-level clusters")
+# Few treated clusters overall.
+few <- panel_st[panel_st$first.treat %in% c(0, 2006), ]
+sa_few <- run_estimator("sa", few, schema, list(outcome_var = "lemp", cluster_var = "state"), "sa_few")
+assert(any(grepl("Only 3 treated clusters of state", unlist(sa_few$std$metadata$reliability_notes))),
+       "few treated clusters overall")
+# staggered cannot cluster above the unit.
+stag_st <- run_estimator("staggered", panel_st, schema,
+                         list(outcome_var = "lemp", cluster_var = "state"), "stag_st")
+assert(identical(stag_st$std$metadata$clusters$applied, FALSE) &&
+       any(grepl("staggered cannot cluster", unlist(stag_st$std$metadata$reliability_notes))),
+       "staggered clustering note")
+ref_rows <- Filter(function(r) isTRUE(r$is_reference), stag_st$std$event_study)
+assert(length(ref_rows) == 1L && ref_rows[[1]]$event_time == -1L &&
+       !any(vapply(stag_st$std$metadata$event_composition, function(r) r$event_time == -1, logical(1))),
+       "staggered's normalized e = -1 row is the reference period")
+es_st <- dispatch_extract_event_study("x", list(estimate_id = "sa_st", handle_id = "es_st"))
+assert(identical(es_st$result$clusters$var, "state") &&
+       length(get_object("es_st")$event_composition) == length(comp),
+       "the event-study handle carries clusters and composition")
+same(get_object("es_st")$source_overall$se, sa_st$std$overall$se,
+     "the event-study handle carries the estimate's overall SE")
+cat("PASS: cluster counts, event-time composition and their notes\n")
+
+# ## Composition follows each estimator's sample
+units_at <- function(est, e) {
+  row <- Filter(function(r) r$event_time == e, est$std$metadata$event_composition)
+  if (length(row) == 0L) NA_integer_ else row[[1]]$n_treated_units
+}
+# SA without never-treated units: the last-treated cohort (2006) is the control
+# and periods from 2006 on are dropped, so only the 2004 cohort counts.
+assert(identical(units_at(sa_nn, 0), 20L) && identical(units_at(sa_nn, 1), 20L),
+       "SA without never-treated units counts the control cohort as treated")
+assert(identical(sa_nn$std$metadata$clusters$n_treated_clusters, 20L),
+       "SA without never-treated units: treated clusters exclude the control cohort")
+# did and staggered keep only units observed in every period; BJS keeps every
+# observation. Five 2004 counties lose their 2003 row.
+gone <- head(unique(panel$countyreal[panel$first.treat == 2004]), 5)
+unb <- panel[!(panel$countyreal %in% gone & panel$year == 2003), ]
+cs_unb <- run_estimator("cs", unb, schema, list(outcome_var = "lemp"), "cs_unb")
+assert(identical(units_at(cs_unb, 0), 186L), "CS composition counts only the balanced panel")
+assert(any(grepl("did estimated on 495 of the 500 units", unlist(cs_unb$std$metadata$warnings))),
+       "CS says how many units did left out")
+# A numeric timing column: did 2.3.0 loses never-treated units from an integer one.
+direct <- suppressWarnings(suppressMessages(did::aggte(did::att_gt(
+  yname = "lemp", tname = "year", idname = "countyreal", gname = "first.treat",
+  data = transform(unb, first.treat = as.numeric(first.treat)),
+  control_group = "notyettreated", base_period = "universal", bstrap = FALSE), type = "simple")))
+same(cs_unb$std$overall$att, direct$overall.att, "CS on the balanced panel differs from did's own balancing")
+stag_unb <- run_estimator("staggered", unb, schema, list(outcome_var = "lemp"), "stag_unb")
+assert(identical(units_at(stag_unb, 0), 186L), "staggered composition counts only the balanced panel")
+assert(any(grepl("staggered estimated on 495 of the 500 units", unlist(stag_unb$std$metadata$warnings))),
+       "staggered says how many units it left out")
+stag_direct <- suppressWarnings(staggered::staggered(
+  df = transform(unb, first.treat = ifelse(first.treat == 0, Inf, first.treat)),
+  i = "countyreal", t = "year", g = "first.treat", y = "lemp", estimand = "simple"))
+same(stag_unb$std$overall$att, stag_direct$estimate, "staggered on an unbalanced panel differs from the package")
+# staggered drops a cohort of one unit; so does its composition.
+lone <- panel
+lone$first.treat[lone$countyreal == unique(lone$countyreal[lone$first.treat == 0])[1]] <- 2005
+stag_lone <- run_estimator("staggered", lone, schema, list(outcome_var = "lemp"), "stag_lone")
+assert(identical(units_at(stag_lone, 0), 191L), "staggered composition leaves out a single-unit cohort")
+bjs_unb <- run_estimator("bjs", unb, schema, list(outcome_var = "lemp"), "bjs_unb")
+assert(identical(units_at(bjs_unb, 0), 191L), "BJS composition keeps every observed unit")
+assert(isFALSE(staggered_reference_flag(c(-2L, -1L, 0L), c(0.1, NA, 0.2), c(0.01, NA, 0.02))),
+       "an NA e = -1 row of staggered is not the normalized reference")
+assert(isTRUE(staggered_reference_flag(c(-2L, -1L, 0L), c(0.1, 0, 0.2), c(0.01, 0, 0.02))),
+       "a zero e = -1 row of staggered is the normalized reference")
+# Without never-treated units did uses the last cohort (2007) as the control and drops 2007,
+# so five 2004 counties missing only 2007 stay in, and only cohorts 2004 and 2006 are treated.
+nn_gone <- head(unique(panel$countyreal[panel$first.treat == 2004]), 5)
+nn_unb <- panel[panel$first.treat > 0 & !(panel$countyreal %in% nn_gone & panel$year == 2007), ]
+cs_nn <- run_estimator("cs", nn_unb, schema, list(outcome_var = "lemp"), "cs_nn")
+direct_nn <- suppressWarnings(suppressMessages(did::aggte(did::att_gt(
+  yname = "lemp", tname = "year", idname = "countyreal", gname = "first.treat",
+  data = transform(nn_unb, first.treat = as.numeric(first.treat)),
+  control_group = "notyettreated", base_period = "universal", bstrap = FALSE), type = "simple")))
+same(cs_nn$std$overall$att, direct_nn$overall.att, "CS without never-treated units differs from did")
+assert(identical(units_at(cs_nn, 0), 60L) && identical(units_at(cs_nn, 1), 20L) &&
+       identical(units_at(cs_nn, -3), 40L),
+       "CS composition: the control cohort is not treated, and dropped periods do not count")
+assert(identical(cs_nn$std$metadata$clusters$n_treated_clusters, 60L), "CS treated clusters exclude the control cohort")
+assert(!any(grepl("did estimated on", unlist(cs_nn$std$metadata$warnings))), "did kept every unit here")
+# With anticipation = 1 did cannot use the 2004 cohort (treated in its first period).
+cs_ant1 <- run_estimator("cs", panel, schema, list(outcome_var = "lemp", anticipation = 1L,
+                                                    bstrap = FALSE, cband = FALSE), "cs_ant1")
+assert(identical(units_at(cs_ant1, 0), 171L), "CS composition leaves out a cohort did cannot use")
+assert(identical(unlist(cs_ant1$std$metadata$observed_post_event_times), c(0, 1)),
+       "observed post event times come from did's sample")
+assert(identical(unlist(base_cs$std$metadata$observed_post_event_times), c(0, 1, 2, 3)),
+       "the estimate records the post event times its sample observes")
+cat("PASS: composition follows each estimator's sample\n")
+
+# ## DRDID: matches the package and seeds its bootstrap
+two <- panel[panel$year %in% c(2003, 2004) & panel$first.treat %in% c(0, 2004), ]
+dr_plain <- run_drdid(two, schema, list(outcome_var = "lemp", time_values = list(2003, 2004)), "dr_plain")
+direct_dr <- DRDID::drdid(yname = "lemp", tname = "year", idname = "countyreal", dname = "treat",
+                          xformla = NULL, data = two, panel = TRUE, estMethod = "imp")
+same(dr_plain$std$overall$att, direct_dr$ATT, "DRDID ATT differs from DRDID::drdid")
+same(dr_plain$std$overall$se, direct_dr$se, "DRDID SE differs from DRDID::drdid")
+assert(is.null(dr_plain$std$metadata$seed_used), "no seed is reported without the bootstrap")
+boot_params <- list(outcome_var = "lemp", time_values = list(2003, 2004), boot = TRUE, nboot = 199L)
+dr_a <- run_drdid(two, schema, boot_params, "dr_a")
+dr_b <- run_drdid(two, schema, boot_params, "dr_b")
+assert(identical(dr_a$std$overall$se, dr_b$std$overall$se), "a bootstrapped DRDID repeats exactly")
+assert(identical(dr_a$std$metadata$seed_used, DID_DEFAULT_SEED), "the default seed is reported")
+dr_c <- run_drdid(two, schema, modifyList(boot_params, list(seed = 7L)), "dr_c")
+assert(identical(dr_c$std$metadata$seed_used, 7L) && !identical(dr_c$std$overall$se, dr_a$std$overall$se),
+       "the seed sets the bootstrap draws")
+cat("PASS: DRDID matches the package and seeds its bootstrap\n")
+
+# ## A trimmed event study keeps the post event times the sample observes
+trimmed <- dispatch_extract_event_study(1L, list(estimate_id = "base_cs", handle_id = "es_trim", max_e = 2))
+es_trim <- get_object("es_trim")
+assert(max(es_trim$tVec) == 2 && identical(unlist(es_trim$observed_post_event_times), c(0, 1, 2, 3)),
+       "the trimmed handle still knows e = 3 exists")
+cat("PASS: a trimmed event study keeps the observed post event times\n")
+
+# Assignment level: columns constant within unit, coarser than the unit, that
+# nest treatment timing and are not a recoding of it.
+lv <- assignment_levels(panel_st, "countyreal", "year", "first.treat")
+assert(length(lv) == 1L && identical(lv[[1]]$var, "state") && lv[[1]]$n_groups == 29L &&
+       lv[[1]]$n_treated_groups == 13L, "state detected as the assignment level")
+assert(length(assignment_levels(panel, "countyreal", "year", "first.treat")) == 0L,
+       "no grouping column, no candidate (treat and lpop are not candidates)")
+mixed_region <- panel_st
+mixed_region$region <- mixed_region$state %% 3
+assert(!("region" %in% vapply(assignment_levels(mixed_region, "countyreal", "year", "first.treat"),
+                              function(x) x$var, character(1))),
+       "a grouping that does not nest timing is not a candidate")
+coarse <- panel_st
+coarse$division <- coarse$state %/% 10
+assert(!all(tapply(coarse$first.treat, coarse$division, function(x) length(unique(x)) == 1)),
+       "test data: some division mixes treatment timings")
+coarse$half <- paste(coarse$first.treat, coarse$state %% 2)  # one timing per group
+assert(length(unique(coarse$half)) > 4L, "test data: more groups than timings")
+found <- vapply(assignment_levels(coarse, "countyreal", "year", "first.treat"),
+                function(x) x$var, character(1))
+assert(!"division" %in% found, "a grouping that mixes timings is not a candidate")
+assert(identical(found, c("state", "half")), "every grouping that nests timing is a candidate, finest first")
+cat("PASS: assignment-level detection\n")

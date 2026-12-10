@@ -21,6 +21,7 @@ import { didDiagnoseTwfeTool } from "./didDiagnoseTwfe.js";
 import { didPlotTool } from "./didPlot.js";
 import { didDrdidTool } from "./didDrdid.js";
 import { didReportTool } from "./didReport.js";
+import { didExportReplayTool } from "./didExportReplay.js";
 
 export const DID_TOOLS: readonly ToolDefinition[] = [
   didPingTool,
@@ -39,4 +40,5 @@ export const DID_TOOLS: readonly ToolDefinition[] = [
   didPlotTool,
   didDrdidTool,
   didReportTool,
+  didExportReplayTool,
 ];

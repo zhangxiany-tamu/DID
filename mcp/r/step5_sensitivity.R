@@ -7,9 +7,13 @@
 # original (non-robust) CI plus the breakdown M.
 #
 # Target parameter: HonestDiD's own default `l_vec` is the FIRST post-period
-# effect. We default to the equally weighted average of the post-period
-# effects (`target = "post_average"`) and pass `l_vec` to all three HonestDiD
-# calls so the original CI, robust CIs and breakdown refer to one estimand.
+# effect. We default to the overall ATT (`target = "overall_att"`): the post
+# event-time effects weighted by the treated units observed at each, which is
+# the average over treated unit-periods that the estimators' overall ATTs
+# report. It needs the event-time composition the estimate recorded; without
+# it the default is the equally weighted average (`"post_average"`). `l_vec`
+# is passed to all three HonestDiD calls so the original CI, robust CIs and
+# breakdown refer to one estimand.
 #
 # Breakdown M: the largest tested M whose robust CI still excludes zero
 # (Rambachan-Roth breakdown value). 0 when the original CI already covers 0.
@@ -93,9 +97,10 @@ split_event_study_periods <- function(es, reference_period = -1,
 
 # ---- Constants --------------------------------------------------------------
 
+TARGET_OVERALL_ATT  <- "overall_att"
 TARGET_POST_AVERAGE <- "post_average"
 TARGET_FIRST_POST   <- "first_post"
-VALID_TARGETS       <- c(TARGET_POST_AVERAGE, TARGET_FIRST_POST)
+VALID_TARGETS       <- c(TARGET_OVERALL_ATT, TARGET_POST_AVERAGE, TARGET_FIRST_POST)
 # Relative-magnitudes ARP CIs cost ~2.3 s per Mbar on a 4-pre/4-post design
 # (mpdta), so the default grid is coarse and the breakdown is refined by
 # bisection between the last excluding and first covering grid point.
@@ -109,60 +114,166 @@ format_event_range <- function(t) {
   sprintf("e=%d..%d", min(t), max(t))
 }
 
+# Lookup key for an event time. format() on a vector pads to a common width
+# (" 0" next to "10"), so keys are built one value at a time.
+event_time_key <- function(e) as.character(as.numeric(e))
+
+# Treated units observed at each event time in `times`, from the composition
+# the estimate recorded (with_cluster_metadata); NA where it records none.
+units_by_time <- function(composition, times) {
+  if (length(composition) == 0) return(rep(NA_real_, length(times)))
+  by_e <- setNames(lapply(composition, function(r) r$n_treated_units),
+                   vapply(composition, function(r) event_time_key(r$event_time), character(1)))
+  vapply(event_time_key(times), function(e) {
+    u <- suppressWarnings(as.numeric(by_e[[e]]))
+    if (length(u) == 1L && is.finite(u) && u > 0) u else NA_real_
+  }, numeric(1), USE.NAMES = FALSE)
+}
+
+# The same counts, or NULL if any time has none.
+treated_units_at <- function(composition, times) {
+  units <- units_by_time(composition, times)
+  if (length(composition) == 0 || anyNA(units)) NULL else units
+}
+
+# Post event times (e >= 0) the target cannot weight: those the HonestDiD window
+# (max_post_periods) cut, and those the estimate's sample observes but the event
+# study does not carry (an event window such as max_e, given to did_estimate or
+# did_extract_event_study). `all_post_times` is the estimate's
+# observed_post_event_times; NULL when unknown.
+left_out_post_times <- function(ps, all_post_times = NULL) {
+  dropped <- as.numeric(ps$dropped_post)
+  observed <- suppressWarnings(as.numeric(unlist(all_post_times)))
+  observed <- observed[is.finite(observed) & observed >= 0]
+  cut_before <- setdiff(observed, c(as.numeric(ps$tVec[ps$post_idx]), dropped))
+  sort(unique(c(dropped[dropped >= 0], cut_before)))
+}
+
+event_list <- function(e) paste0("e = ", paste(e, collapse = ", "))
+
+# Why an overall-ATT target is not the estimators' overall ATT: one note per
+# cause (the HonestDiD window, or an event window applied before Step 5).
+window_target_notes <- function(ps, target, left_out) {
+  if (!identical(target, TARGET_OVERALL_ATT) || length(left_out) == 0) return(list())
+  by_window <- intersect(left_out, as.numeric(ps$dropped_post))
+  before <- setdiff(left_out, by_window)
+  notes <- list()
+  if (length(by_window) > 0) {
+    notes <- c(notes, list(sprintf(paste0(
+      "The target leaves out event times %s, which fall outside the HonestDiD window, so it is ",
+      "not the estimators' overall ATT. Raise max_post_periods to include them."),
+      event_list(by_window))))
+  }
+  if (length(before) > 0) {
+    notes <- c(notes, list(sprintf(paste0(
+      "The target leaves out event times %s: the estimate's sample observes them, but the event ",
+      "study does not include them (an event window such as max_e cut them), so it is not the ",
+      "estimators' overall ATT. Re-estimate or re-extract the event study without max_e to ",
+      "include them."), event_list(before))))
+  }
+  notes
+}
+
+# Why a default target fell back to equal weights, when the composition records
+# treated units but not at every post event time.
+fallback_target_notes <- function(composition, times, units) {
+  counted <- any(vapply(composition, function(r) !is.null(r$n_treated_units), logical(1)))
+  if (!counted || !anyNA(units)) return(list())
+  list(sprintf(paste0(
+    "The default target gives the post-period effects equal weights (post_average), so it is ",
+    "not the estimators' overall ATT: the event-time composition has no treated units at %s."),
+    event_list(times[is.na(units)])))
+}
+
 # Resolves the HonestDiD target weights over the (possibly trimmed) post
-# periods. `l_vec` overrides `target`. Returns list(l_vec, target, target_label).
-resolve_target_l_vec <- function(ps, target = NULL, l_vec = NULL) {
+# periods. `l_vec` overrides `target`. `all_post_times`: the post event times
+# the estimate's sample observes (see left_out_post_times). Returns
+# list(l_vec, target, target_label, left_out, notes).
+resolve_target_l_vec <- function(ps, target = NULL, l_vec = NULL, composition = NULL,
+                                  tool = "did_honest_sensitivity", all_post_times = NULL) {
   post_t <- ps$tVec[ps$post_idx]
   n_post <- length(post_t)
+  left_out <- left_out_post_times(ps, all_post_times)
 
   if (!is.null(l_vec)) {
     l <- suppressWarnings(as.numeric(unlist(l_vec)))
     if (anyNA(l) || any(!is.finite(l))) {
-      stop("did_honest_sensitivity: `l_vec` must be a numeric vector without NA/Inf.",
+      stop(sprintf("%s: `l_vec` must be a numeric vector without NA/Inf.", tool),
            call. = FALSE)
     }
     if (length(l) == ps$n_post_raw && length(l) != n_post) {
       kept <- ps$tVec[ps$post_idx]
       all_post <- sort(c(kept, ps$dropped_post))
       l <- l[match(kept, all_post)]
-      warning("did_honest_sensitivity: `l_vec` had one weight per original post period; ",
+      warning(tool, ": `l_vec` had one weight per original post period; ",
               "weights for trimmed post periods were dropped (not renormalised).",
               call. = FALSE)
     }
     if (length(l) != n_post) {
       stop(sprintf(
-        "did_honest_sensitivity: `l_vec` has length %d but there are %d post-treatment periods (e=%s).",
-        length(l), n_post, paste(post_t, collapse = ",")), call. = FALSE)
+        "%s: `l_vec` has length %d but there are %d post-treatment periods (e=%s).",
+        tool, length(l), n_post, paste(post_t, collapse = ",")), call. = FALSE)
     }
     return(list(l_vec = l, target = "custom",
                 target_label = sprintf("custom weighted combination of post-period effects %s",
-                                       format_event_range(post_t))))
+                                       format_event_range(post_t)),
+                left_out = left_out, notes = list()))
   }
 
-  target <- target %||% TARGET_POST_AVERAGE
-  if (!target %in% VALID_TARGETS) {
-    stop(sprintf("did_honest_sensitivity: target must be one of %s (got '%s')",
-                 paste(VALID_TARGETS, collapse = ", "), target), call. = FALSE)
-  }
   # Periods between the reference and e = 0 are anticipation periods: they stay
   # in the HonestDiD post block but carry weight 0 in the target.
   at_or_after <- post_t >= 0
   if (!any(at_or_after)) {
-    stop("did_honest_sensitivity: no post-treatment event time e >= 0 is available for the target.",
+    stop(sprintf("%s: no post-treatment event time e >= 0 is available for the target.", tool),
          call. = FALSE)
+  }
+  post_e <- post_t[at_or_after]
+  units_e <- units_by_time(composition, post_e)
+  units <- treated_units_at(composition, post_e)
+  notes <- if (is.null(target) && is.null(units)) {
+    fallback_target_notes(composition, post_e, units_e)
+  } else {
+    list()
+  }
+  target <- target %||% if (is.null(units)) TARGET_POST_AVERAGE else TARGET_OVERALL_ATT
+  if (!target %in% VALID_TARGETS) {
+    stop(sprintf("%s: target must be one of %s (got '%s')", tool,
+                 paste(VALID_TARGETS, collapse = ", "), target), call. = FALSE)
   }
   note <- if (any(!at_or_after)) sprintf(
     "; anticipation periods %s get weight 0", format_event_range(post_t[!at_or_after])) else ""
+  if (length(left_out) > 0) {
+    note <- sprintf("%s; event times %s are outside the window", note,
+                    paste(left_out, collapse = ", "))
+  }
+  notes <- c(notes, window_target_notes(ps, target, left_out))
+  if (target == TARGET_OVERALL_ATT) {
+    if (is.null(units)) {
+      stop(sprintf(paste0(
+        "%s: target overall_att needs the treated units at each post event time (the event-time ",
+        "composition did_estimate records); this event study has none. Use post_average or first_post."),
+        tool), call. = FALSE)
+    }
+    l <- numeric(n_post)
+    l[at_or_after] <- units / sum(units)
+    head <- if (length(left_out) > 0) "overall ATT over the window only" else "overall ATT"
+    return(list(l_vec = l, target = target, target_label = sprintf(
+      "%s (post-period effects %s weighted by treated units: %s%s)",
+      head, format_event_range(post_t[at_or_after]), paste(units, collapse = ", "), note),
+      left_out = left_out, notes = notes))
+  }
   if (target == TARGET_FIRST_POST) {
     l <- as.numeric(seq_len(n_post) == which(at_or_after)[1])
     return(list(l_vec = l, target = target,
                 target_label = sprintf("first post-period effect (e=%d)%s",
-                                       post_t[at_or_after][1], note)))
+                                       post_t[at_or_after][1], note),
+                left_out = left_out, notes = notes))
   }
   l <- ifelse(at_or_after, 1 / sum(at_or_after), 0)
   list(l_vec = l, target = target,
        target_label = sprintf("average of post-period effects %s%s",
-                              format_event_range(post_t[at_or_after]), note))
+                              format_event_range(post_t[at_or_after]), note),
+       left_out = left_out, notes = notes)
 }
 
 # ---- Breakdown M search -----------------------------------------------------
@@ -290,7 +401,10 @@ run_honest_sensitivity <- function(es, params) {
       es$fallback_reason %||% "unknown"), call. = FALSE)
   }
 
-  tgt <- resolve_target_l_vec(ps, params$target, params$l_vec)
+  tgt <- resolve_target_l_vec(ps, params[["target"]], params[["l_vec"]], es$event_composition,
+                              all_post_times = es$observed_post_event_times)
+  post_sigma <- as.matrix(ps$sigma)[ps$post_idx, ps$post_idx, drop = FALSE]
+  target_se <- sqrt(max(0, drop(crossprod(tgt$l_vec, post_sigma %*% tgt$l_vec))))
   spec <- honest_grid(ps, method, params, tgt$l_vec)
   robust <- as.data.frame(spec$run(spec$grid))
   m_col <- spec$m_col
@@ -335,6 +449,52 @@ run_honest_sensitivity <- function(es, params) {
     l_vec        = tgt$l_vec,
     m_col        = m_col,
     method       = method,
-    ps           = ps
+    ps           = ps,
+    target_estimate = sum(tgt$l_vec * ps$betahat[ps$post_idx]),
+    target_se    = target_se,
+    notes        = c(thin_target_notes(es, ps$tVec[ps$post_idx], tgt$l_vec),
+                     tgt$notes,
+                     fixed_weight_notes(es, tgt$target, target_se,
+                                        truncated = length(tgt$left_out) > 0))
   )
+}
+
+# The estimator's own SE for the overall ATT also reflects the uncertainty in
+# the weights it averages with (the cohort shares). HonestDiD holds the target
+# weights fixed, so when the treated groups are few and clustered the two can
+# differ a lot (mpdta clustered by state: 0.0155 against 0.0096).
+FIXED_WEIGHT_SE_GAP <- 1.2
+# `truncated`: a window left out post-period event times, so the target is not
+# the estimator's overall ATT and the two standard errors are not comparable.
+fixed_weight_notes <- function(es, target, target_se, truncated = FALSE) {
+  own_se <- suppressWarnings(as.numeric(es$source_overall$se %||% NA_real_))
+  if (truncated || !identical(target, TARGET_OVERALL_ATT) || length(own_se) != 1L || !is.finite(own_se) ||
+      !is.finite(target_se) || own_se <= FIXED_WEIGHT_SE_GAP * target_se) {
+    return(list())
+  }
+  list(sprintf(paste0(
+    "HonestDiD treats the event-time weights as fixed: its original CI uses a standard error of %s ",
+    "for the overall ATT, while the estimator's own standard error, which also reflects uncertainty ",
+    "in the cohort shares, is %s. The robust intervals are narrower to a similar degree, so the ",
+    "breakdown value may overstate robustness."),
+    format(target_se, digits = 3), format(own_se, digits = 3)))
+}
+
+# Event times the target weights that rest on few treated clusters, from the
+# composition the estimate recorded (with_cluster_metadata in Step 3).
+thin_target_notes <- function(es, post_t, l_vec) {
+  composition <- es$event_composition
+  if (length(composition) == 0) return(list())
+  threshold <- es$clusters$few_threshold %||% 10L
+  used <- post_t[abs(l_vec) > 0]
+  thin <- Filter(function(r) r$event_time %in% used && r$n_treated_clusters < threshold, composition)
+  if (length(thin) == 0) return(list())
+  what <- if (isTRUE(es$clusters$unit_level)) "treated units"
+          else sprintf("treated clusters of %s", es$clusters$var %||% "the cluster variable")
+  counts <- vapply(thin, function(r) sprintf("e = %s: %d", format(r$event_time),
+                                             as.integer(r$n_treated_clusters)), character(1))
+  list(sprintf(paste0(
+    "The target uses event times that rest on fewer than %d %s (%s); the robust intervals ",
+    "inherit their standard errors, which can be too small."),
+    threshold, what, paste(counts, collapse = "; ")))
 }

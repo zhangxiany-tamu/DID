@@ -1,16 +1,17 @@
 {
   "seed": 20231,
+  "clusterVar": "state",
   "versions": {
     "R": "4.5.2",
-    "did": "2.3.0",
-    "fixest": "0.13.2",
-    "didimputation": "0.5.0",
-    "did2s": "1.2.0",
+    "did": "2.5.1",
+    "fixest": "0.14.2",
+    "didimputation": "0.5.1",
+    "did2s": "1.2.1",
     "staggered": "1.2.2",
     "bacondecomp": "0.1.1",
-    "TwoWayFEWeights": "2.0.4",
+    "TwoWayFEWeights": "2.1.0",
     "pretrends": "0.1.0",
-    "HonestDiD": "0.2.6"
+    "HonestDiD": "0.2.8"
   },
   "design": {
     "route": "STAGGERED",
@@ -24,7 +25,15 @@
     "everTreated": 191,
     "neverTreated": 309,
     "balanced": true,
-    "checksPassed": true
+    "checksPassed": true,
+    "assignmentLevels": [
+      {
+        "var": "state",
+        "n_groups": 29,
+        "n_treated_groups": 13
+      }
+    ],
+    "assignmentNote": "Treatment timing is constant within state (29 groups, 13 treated). If treatment was assigned by state, cluster by it (cluster_var = \"state\"); clustering by unit would understate uncertainty."
   },
   "twfe": {
     "severity": "MILD",
@@ -66,7 +75,7 @@
       "sum_positive": 1.01085101033492,
       "sum_negative": -0.0108510103349258,
       "beta": -0.0365489366740671,
-      "sensibility": 0.0826635620219683,
+      "sensibility": 0.0826635620219684,
       "type": "feTR"
     },
     "recommendation": "Report TWFE alongside at least one robust estimator (CS) as a robustness check."
@@ -74,64 +83,210 @@
   "estimates": {
     "cs": {
       "att": -0.0397636256230435,
-      "se": 0.0124504689824499,
-      "ci_lower": -0.0641660964192784,
-      "ci_upper": -0.0153611548268086,
-      "pvalue": 0.00140440011009813
+      "se": 0.0170842023244355,
+      "ci_lower": -0.0732480468835326,
+      "ci_upper": -0.00627920436255444,
+      "pvalue": 0.0199382186872417,
+      "comparisonGroup": "notyettreated",
+      "clusters": {
+        "var": "state",
+        "unit_level": false,
+        "n_clusters": 29,
+        "n_treated_clusters": 13,
+        "n_never_treated_clusters": 16,
+        "treated_clusters_by_cohort": [
+          {
+            "cohort": 2004,
+            "n_clusters": 1
+          },
+          {
+            "cohort": 2006,
+            "n_clusters": 3
+          },
+          {
+            "cohort": 2007,
+            "n_clusters": 9
+          }
+        ],
+        "applied": true,
+        "few_threshold": 10
+      }
     },
     "sa": {
       "att": -0.0399512751551735,
-      "se": 0.0117962774417539,
-      "ci_lower": -0.0630715540926534,
-      "ci_upper": -0.0168309962176936,
-      "pvalue": 0.000707207237103491
+      "se": 0.0102453052829131,
+      "ci_lower": -0.060031704520301,
+      "ci_upper": -0.019870845790046,
+      "pvalue": 0.0000964029146630629,
+      "comparisonGroup": "nevertreated",
+      "clusters": {
+        "var": "state",
+        "unit_level": false,
+        "n_clusters": 29,
+        "n_treated_clusters": 13,
+        "n_never_treated_clusters": 16,
+        "treated_clusters_by_cohort": [
+          {
+            "cohort": 2004,
+            "n_clusters": 1
+          },
+          {
+            "cohort": 2006,
+            "n_clusters": 3
+          },
+          {
+            "cohort": 2007,
+            "n_clusters": 9
+          }
+        ],
+        "applied": true,
+        "few_threshold": 10
+      }
     },
     "bjs": {
       "att": -0.0477099151094741,
-      "se": 0.0132224886500106,
-      "ci_lower": -0.0736255166494846,
-      "ci_upper": -0.0217943135694636,
-      "pvalue": 0.000308281008849498
+      "se": 0.0186616824479303,
+      "ci_lower": -0.0842861405983407,
+      "ci_upper": -0.0111336896206074,
+      "pvalue": 0.0105709513112529,
+      "comparisonGroup": "notyettreated",
+      "clusters": {
+        "var": "state",
+        "unit_level": false,
+        "n_clusters": 29,
+        "n_treated_clusters": 13,
+        "n_never_treated_clusters": 16,
+        "treated_clusters_by_cohort": [
+          {
+            "cohort": 2004,
+            "n_clusters": 1
+          },
+          {
+            "cohort": 2006,
+            "n_clusters": 3
+          },
+          {
+            "cohort": 2007,
+            "n_clusters": 9
+          }
+        ],
+        "applied": true,
+        "few_threshold": 10
+      }
     },
     "did2s": {
-      "att": -0.0477099151094741,
-      "se": 0.0134784088236806,
-      "ci_lower": -0.074127110972795,
-      "ci_upper": -0.0212927192461532,
-      "pvalue": 0.000400538042750309
+      "att": -0.047709915109474,
+      "se": 0.0217104191136205,
+      "ci_lower": -0.0902615546614402,
+      "ci_upper": -0.00515827555750787,
+      "pvalue": 0.0279805864685718,
+      "comparisonGroup": "notyettreated",
+      "clusters": {
+        "var": "state",
+        "unit_level": false,
+        "n_clusters": 29,
+        "n_treated_clusters": 13,
+        "n_never_treated_clusters": 16,
+        "treated_clusters_by_cohort": [
+          {
+            "cohort": 2004,
+            "n_clusters": 1
+          },
+          {
+            "cohort": 2006,
+            "n_clusters": 3
+          },
+          {
+            "cohort": 2007,
+            "n_clusters": 9
+          }
+        ],
+        "applied": true,
+        "few_threshold": 10
+      }
     },
     "staggered": {
       "att": -0.0470539142103008,
       "se": 0.011613840108099,
       "ci_lower": -0.0698166225443816,
       "ci_upper": -0.0242912058762199,
-      "pvalue": 0.0000508820660456433
+      "pvalue": 0.0000508820660456433,
+      "comparisonGroup": "notyettreated",
+      "clusters": {
+        "var": "state",
+        "unit_level": false,
+        "n_clusters": 29,
+        "n_treated_clusters": 13,
+        "n_never_treated_clusters": 16,
+        "treated_clusters_by_cohort": [
+          {
+            "cohort": 2004,
+            "n_clusters": 1
+          },
+          {
+            "cohort": 2006,
+            "n_clusters": 3
+          },
+          {
+            "cohort": 2007,
+            "n_clusters": 9
+          }
+        ],
+        "applied": false,
+        "few_threshold": 10
+      }
     }
   },
   "estimatorErrors": [],
+  "clusters": {
+    "var": "state",
+    "unit_level": false,
+    "n_clusters": 29,
+    "n_treated_clusters": 13,
+    "n_never_treated_clusters": 16,
+    "treated_clusters_by_cohort": [
+      {
+        "cohort": 2004,
+        "n_clusters": 1
+      },
+      {
+        "cohort": 2006,
+        "n_clusters": 3
+      },
+      {
+        "cohort": 2007,
+        "n_clusters": 9
+      }
+    ],
+    "applied": true,
+    "few_threshold": 10
+  },
+  "reliabilityNotes": [
+    "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable."
+  ],
   "eventStudy": [
     {
       "event_time": -4,
       "estimate": 0.00330635669251231,
-      "se": 0.0236285253410288,
-      "ci_lower": -0.0562021611900047,
-      "ci_upper": 0.0628148745750293,
+      "se": 0.0401363343400656,
+      "ci_lower": -0.091721986299838,
+      "ci_upper": 0.0983346996848627,
       "is_reference": false
     },
     {
       "event_time": -3,
       "estimate": 0.0269565876588681,
-      "se": 0.01816646677788,
-      "ci_lower": -0.0187957179764084,
-      "ci_upper": 0.0727088932941445,
+      "se": 0.0288037098888402,
+      "ci_lower": -0.04124019383038,
+      "ci_upper": 0.0951533691481162,
       "is_reference": false
     },
     {
       "event_time": -2,
       "estimate": 0.0242689034145073,
-      "se": 0.0148858376078164,
-      "ci_lower": -0.0132211269913604,
-      "ci_upper": 0.061758933820375,
+      "se": 0.0224917716735977,
+      "ci_lower": -0.0289834881715045,
+      "ci_upper": 0.0775212950005191,
       "is_reference": false
     },
     {
@@ -145,99 +300,195 @@
     {
       "event_time": 0,
       "estimate": -0.0189221990834248,
-      "se": 0.0125268493350837,
-      "ci_lower": -0.0504711098558636,
-      "ci_upper": 0.012626711689014,
+      "se": 0.00989045667153469,
+      "ci_lower": -0.0423392281765715,
+      "ci_upper": 0.00449483000972184,
       "is_reference": false
     },
     {
       "event_time": 1,
       "estimate": -0.0535893473848311,
-      "se": 0.0179056827370148,
-      "ci_lower": -0.0986848675654369,
-      "ci_upper": -0.00849382720422535,
+      "se": 0.0222421369443287,
+      "ci_lower": -0.10625069409677,
+      "ci_upper": -0.000928000672892164,
       "is_reference": false
     },
     {
       "event_time": 2,
       "estimate": -0.136274346328677,
-      "se": 0.0383972148485787,
-      "ci_lower": -0.232977856745717,
-      "ci_upper": -0.0395708359116358,
+      "se": 0.0205467184099869,
+      "ci_lower": -0.184921554314544,
+      "ci_upper": -0.0876271383428094,
       "is_reference": false
     },
     {
       "event_time": 3,
       "estimate": -0.100811363085404,
-      "se": 0.0365654549253592,
-      "ci_lower": -0.192901580181168,
-      "ci_upper": -0.00872114598964034,
+      "se": 0.0220605625756812,
+      "ci_lower": -0.1530428072747,
+      "ci_upper": -0.0485799188961088,
       "is_reference": false
+    }
+  ],
+  "eventComposition": [
+    {
+      "event_time": -4,
+      "cohorts": [
+        2007
+      ],
+      "n_treated_units": 131,
+      "n_treated_clusters": 9
+    },
+    {
+      "event_time": -3,
+      "cohorts": [
+        2006,
+        2007
+      ],
+      "n_treated_units": 171,
+      "n_treated_clusters": 12
+    },
+    {
+      "event_time": -2,
+      "cohorts": [
+        2006,
+        2007
+      ],
+      "n_treated_units": 171,
+      "n_treated_clusters": 12
+    },
+    {
+      "event_time": 0,
+      "cohorts": [
+        2004,
+        2006,
+        2007
+      ],
+      "n_treated_units": 191,
+      "n_treated_clusters": 13
+    },
+    {
+      "event_time": 1,
+      "cohorts": [
+        2004,
+        2006
+      ],
+      "n_treated_units": 60,
+      "n_treated_clusters": 4
+    },
+    {
+      "event_time": 2,
+      "cohorts": [
+        2004
+      ],
+      "n_treated_units": 20,
+      "n_treated_clusters": 1
+    },
+    {
+      "event_time": 3,
+      "cohorts": [
+        2004
+      ],
+      "n_treated_units": 20,
+      "n_treated_clusters": 1
     }
   ],
   "eventStudyBasePeriod": "universal",
   "eventStudyBands": "uniform",
-  "eventStudyCovariance": "influence_function",
+  "eventStudyCovariance": "influence_function_clustered",
   "power": {
     "referencePeriod": -1,
+    "target": {
+      "target": "overall_att",
+      "target_label": "overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)",
+      "l_vec": [
+        0.656357388316151,
+        0.206185567010309,
+        0.0687285223367698,
+        0.0687285223367698
+      ],
+      "estimate": -0.0397636256230434
+    },
     "detectableSlopes": [
       {
         "target_power": 0.5,
-        "slope": 0.0136392189893204
+        "slope": 0.0227170679364433,
+        "implied_bias": 0.0352075520252094,
+        "bias_ratio": 0.885421071986109
       },
       {
         "target_power": 0.8,
-        "slope": 0.020601654282906
+        "slope": 0.0337366845502643,
+        "implied_bias": 0.0522860643717155,
+        "bias_ratio": 1.31492195574377
       }
-    ]
+    ],
+    "seed": 20260101
   },
   "sensitivity": {
-    "target": "average of post-period effects e=0..3",
+    "target": "overall_att",
+    "targetLabel": "overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)",
+    "targetEstimate": -0.0397636256230434,
+    "targetSe": 0.0096151179846513,
+    "lVec": [
+      0.656357388316151,
+      0.206185567010309,
+      0.0687285223367698,
+      0.0687285223367698
+    ],
     "original": {
-      "lb": -0.115736556316747,
-      "ub": -0.0390620716244211,
+      "lb": -0.0586089105800633,
+      "ub": -0.0209183406660235,
       "method": "Original",
       "Delta": "NA"
     },
     "robust": [
       {
-        "lb": -0.11473737428015,
-        "ub": -0.0403342988083803,
+        "lb": -0.0583259409279148,
+        "ub": -0.0213669288547807,
         "method": "C-LF",
         "Delta": "DeltaRM",
         "Mbar": 0
       },
       {
-        "lb": -0.153896887686344,
-        "ub": 0.0019579756703097,
+        "lb": -0.0972099015465246,
+        "ub": 0.00943224787283109,
         "method": "C-LF",
         "Delta": "DeltaRM",
         "Mbar": 0.5
       },
       {
-        "lb": -0.211069777259388,
-        "ub": 0.0614804360477253,
+        "lb": -0.143408666637942,
+        "ub": 0.0552460232551536,
         "method": "C-LF",
         "Delta": "DeltaRM",
         "Mbar": 1
       },
       {
-        "lb": -0.273724998709299,
-        "ub": 0.124135657497636,
+        "lb": -0.19037741114755,
+        "ub": 0.102214767764762,
         "method": "C-LF",
         "Delta": "DeltaRM",
         "Mbar": 1.5
       },
       {
-        "lb": -0.336380220159211,
-        "ub": 0.187574069215671,
+        "lb": -0.192302359693026,
+        "ub": 0.149568501983465,
         "method": "C-LF",
         "Delta": "DeltaRM",
         "Mbar": 2
       }
     ],
-    "breakdownM": 0.4765625,
+    "breakdownM": 0.390625,
     "breakdownCensored": false,
-    "significantOriginal": true
+    "significantOriginal": true,
+    "notes": [
+      "The target uses event times that rest on fewer than 10 treated clusters of state (e = 1: 4; e = 2: 1; e = 3: 1); the robust intervals inherit their standard errors, which can be too small.",
+      "HonestDiD treats the event-time weights as fixed: its original CI uses a standard error of 0.00962 for the overall ATT, while the estimator's own standard error, which also reflects uncertainty in the cohort shares, is 0.0171. The robust intervals are narrower to a similar degree, so the breakdown value may overstate robustness."
+    ]
+  },
+  "replay": {
+    "steps": 12,
+    "check": "REPLAY MATCH: all 12 steps agree with expected/ (relative tolerance 1e-08)."
   }
 }

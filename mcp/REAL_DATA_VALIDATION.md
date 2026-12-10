@@ -45,8 +45,8 @@ comma-separated), `--server PATH` (or `DID_MCP_SERVER`) and `--help`. Set
 
 ## What Is Scored
 
-Every dataset runs all 16 `did_*` tools; each tool is one PASS/FAIL cell. The
-expectations come from the single benchmark table `EXAMPLE_BENCHMARKS` in
+Every dataset runs every `did_*` tool, including `did_export_replay`; each tool is one
+PASS/FAIL cell. The expectations come from the single benchmark table `EXAMPLE_BENCHMARKS` in
 `scripts/did-examples-lib.mjs`, scored by `scripts/audit-results.mjs`; the skill
 fallback audit (`skill/scripts/audit-skill-recipes.mjs`) uses the same table,
 scorers and settings (`AUDIT_SETTINGS`):

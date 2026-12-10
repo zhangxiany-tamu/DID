@@ -120,6 +120,16 @@ describe("Step 3-5 tools", () => {
     expect(body(empty).message).toContain("argument 'estimators'");
   });
 
+  it("did_drdid forwards the bootstrap options and the seed", async () => {
+    const { store, pool, call } = setup();
+    const panelId = seedPanel(store);
+    await call("did_drdid", { panel_id: panelId, time_values: [1, 2], boot: true, nboot: 199, seed: 11 });
+    expect(pool.call.mock.calls[0][0]).toBe("drdid");
+    expect(pool.call.mock.calls[0][1]).toMatchObject({ boot: true, nboot: 199, seed: 11, time_values: [1, 2] });
+    const badSeed = await call("did_drdid", { panel_id: panelId, boot: true, seed: 0.5 });
+    expect(body(badSeed).message).toContain("argument 'seed'");
+  });
+
   it("did_compare_estimators forwards base_period (default universal) and the seed like did_estimate", async () => {
     const { store, pool, call } = setup();
     const panelId = seedPanel(store);
@@ -155,7 +165,6 @@ describe("Step 3-5 tools", () => {
       event_study_id: esId,
       handle_id: "honest_result_1",
       Mbarvec: [0.5, 1],
-      target: "post_average",
       refine_breakdown: true,
     });
     await call("did_honest_sensitivity", {
@@ -165,9 +174,11 @@ describe("Step 3-5 tools", () => {
       refine_breakdown: false,
     });
     expect(pool.call.mock.calls[1][1]).toMatchObject({ target: "first_post", l_vec: [0.25, 0.75], refine_breakdown: false });
+    await call("did_honest_sensitivity", { event_study_id: esId, target: "overall_att" });
+    expect(pool.call.mock.calls[2][1]).toMatchObject({ target: "overall_att" });
     const wrongSource = await call("did_honest_sensitivity", { event_study_id: seedHandle(store, "estimate", "MP") });
     expect(wrongSource.isError).toBe(true);
-    expect(pool.call).toHaveBeenCalledTimes(2);
+    expect(pool.call).toHaveBeenCalledTimes(3);
   });
 
   it("did_power_analysis forwards target_powers", async () => {
@@ -175,6 +186,25 @@ describe("Step 3-5 tools", () => {
     const esId = seedHandle(store, "event_study", "list");
     await call("did_power_analysis", { event_study_id: esId, target_powers: [0.8] });
     expect(pool.call.mock.calls[0][1]).toEqual({ event_study_id: esId, handle_id: "power_result_1", target_powers: [0.8] });
+  });
+
+  it("did_power_analysis forwards the target for the implied bias and rejects an unknown one", async () => {
+    const { store, pool, call } = setup();
+    const esId = seedHandle(store, "event_study", "list");
+    await call("did_power_analysis", { event_study_id: esId, target: "post_average" });
+    expect(pool.call.mock.calls[0][1]).toMatchObject({ target: "post_average" });
+    const bad = await call("did_power_analysis", { event_study_id: esId, target: "last" });
+    expect(bad.isError).toBe(true);
+    expect(pool.call).toHaveBeenCalledTimes(1);
+  });
+
+  it("did_power_analysis forwards the seed and rejects a fractional one", async () => {
+    const { store, pool, call } = setup();
+    const esId = seedHandle(store, "event_study", "list");
+    await call("did_power_analysis", { event_study_id: esId, seed: 11 });
+    expect(pool.call.mock.calls[0][1]).toMatchObject({ seed: 11 });
+    const bad = await call("did_power_analysis", { event_study_id: esId, seed: 1.5 });
+    expect(body(bad).message).toContain("argument 'seed'");
   });
 });
 

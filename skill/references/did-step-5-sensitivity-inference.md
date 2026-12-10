@@ -32,7 +32,7 @@ When `did-mcp` is registered, Step 5 is a few tool calls:
 | Goal | Tool | Notes |
 |---|---|---|
 | Pull `{betahat, sigma, tVec}` from any estimate | `did_extract_event_study` | Returns `sigma_is_diagonal_fallback`, `fallback_reason`, `vcov_source` and `reference_period` (the omitted event time: -1, or -1 - anticipation for CS). CS (influence function; `vcov_source = "influence_function_unit_level"` when a coarser cluster variable was ignored because `bstrap = FALSE`), SA (`sunab_beta_vcv`) and did2s carry a full covariance; BJS and staggered fall back to `diag(se^2)`. HonestDiD results on a diagonal fallback are approximations. The pre-period coefficients of did2s and staggered are not comparable placebo estimates: use a `cs` or `sa` event study for Step 5. |
-| Run HonestDiD sensitivity | `did_honest_sensitivity` on an `event_study` handle | Defaults: `method = "relative_magnitudes"`, `target = "post_average"` and `Mbarvec = c(0, 0.5, 1, 1.5, 2)`, with the breakdown refined by bisection. `"post_average"` averages the effects at `e >= 0` (anticipation periods between the reference period and 0 get weight 0); `"first_post"` is `e = 0`; a custom `l_vec` is also accepted. `reference_period` defaults to the event study's; pre-periods are `t < reference_period`, post-periods `t > reference_period`. CS event studies estimated with `base_period = "varying"` are refused: re-run with `"universal"`. Returns robust CIs, the original CI, `target_label`, `significant_original`, `breakdown_M` (largest M̄ whose robust CI excludes zero; 0 when the original CI covers zero) and `breakdown_censored` (every tested M̄ excludes zero, so report "at least"). `method = "smoothness"` uses `smoothness_method` (default `"FLCI"`) and `Mvec` (default `NULL`, HonestDiD's data-driven grid). The event study is trimmed to at most 5 pre and 5 post periods unless `max_pre_periods` / `max_post_periods` are set. |
+| Run HonestDiD sensitivity | `did_honest_sensitivity` on an `event_study` handle | Defaults: `method = "relative_magnitudes"`, `target = "overall_att"` and `Mbarvec = c(0, 0.5, 1, 1.5, 2)`, with the breakdown refined by bisection. `"overall_att"` weights the effects at `e >= 0` by the treated units observed at each event time (anticipation periods between the reference period and 0 get weight 0); in a balanced panel this is the estimators' overall ATT, and for Callaway-Sant'Anna it equals `did`'s simple aggregation. It needs the event-time composition `did_estimate` records and otherwise falls back to `"post_average"`, the equally weighted average of the effects at `e >= 0`. `"first_post"` is `e = 0`; a custom `l_vec` is also accepted. `reference_period` defaults to the event study's; pre-periods are `t < reference_period`, post-periods `t > reference_period`. CS event studies estimated with `base_period = "varying"` are refused: re-run with `"universal"`. Returns robust CIs, the original CI, `target_label`, `target_estimate`, `target_se`, `notes`, `significant_original`, `breakdown_M` (largest M̄ whose robust CI excludes zero; 0 when the original CI covers zero) and `breakdown_censored` (every tested M̄ excludes zero, so report "at least"). `method = "smoothness"` uses `smoothness_method` (default `"FLCI"`) and `Mvec` (default `NULL`, HonestDiD's data-driven grid). The event study is trimmed to at most 5 pre and 5 post periods unless `max_pre_periods` / `max_post_periods` are set. |
 | Plot the sensitivity | `did_plot` on a `honest_result` handle | Robust CIs against M̄, with the original CI. |
 | Doubly-robust single-period DiD | `did_drdid` | Takes a panel (two distinct time values or `time_values: [pre, post]` on a longer panel), optional `xformla_vars` + `est_method` ∈ {dr, ipw, reg, trad, imp}. Returns a standard `estimate` handle with the overall ATT. |
 
@@ -250,7 +250,8 @@ HonestDiD reports a confidence interval for one linear combination `l_vec' * bet
 
 | Target | `l_vec` | When |
 |---|---|---|
-| Average of the effects at `e >= 0` (this skill's default; MCP `target = "post_average"`) | `target_l_vec(post_t, "post_average")` | Summary effect over the event window |
+| Effects at `e >= 0` weighted by treated units (this skill's default; MCP `target = "overall_att"`) | `target_l_vec(post_t, "overall_att", n_treated)` | The overall ATT the estimators report |
+| Equally weighted average of the effects at `e >= 0` (MCP `target = "post_average"`) | `target_l_vec(post_t, "post_average")` | Summary of the event window when late event times matter as much as early ones |
 | Effect at `e = 0` (MCP `target = "first_post"`) | `target_l_vec(post_t, "first_post")` | Immediate effect |
 | Effect at post-period k (HonestDiD's default is k = 1) | `basisVector(k, numPostPeriods)` | A specific horizon |
 
@@ -258,19 +259,35 @@ With anticipation, the post block also holds the anticipation periods between th
 
 ```r
 # post_t: event times of the post-period coefficients (t > ref), in order
-target_l_vec <- function(post_t, target = c("post_average", "first_post")) {
-  target <- match.arg(target)
+# n_treated: treated units observed at each of them (overall_att only), e.g.
+# treated_units_by_event_time() from Step 4
+# The default, like did_honest_sensitivity's: overall_att when the treated counts are
+# given, post_average otherwise.
+target_l_vec <- function(post_t, target = NULL, n_treated = NULL) {
+  if (is.null(target)) target <- if (is.null(n_treated)) "post_average" else "overall_att"
+  target <- match.arg(target, c("overall_att", "post_average", "first_post"))
   at_or_after <- post_t >= 0
   if (!any(at_or_after)) stop("No post-treatment event time e >= 0.")
   if (target == "first_post") {
     return(as.numeric(seq_along(post_t) == which(at_or_after)[1]))
   }
+  if (target == "overall_att") {
+    if (length(n_treated) != length(post_t) || any(!is.finite(n_treated[at_or_after])))
+      stop("overall_att needs the treated units at every post event time.")
+    w <- ifelse(at_or_after, n_treated, 0)
+    return(w / sum(w))
+  }
   ifelse(at_or_after, 1 / sum(at_or_after), 0)
 }
-target_l_vec(c(-1, 0, 1, 2))   # anticipation at e = -1: 0, 1/3, 1/3, 1/3
+target_l_vec(c(-1, 0, 1, 2))   # no counts, so post_average; anticipation at e = -1: 0, 1/3, 1/3, 1/3
+target_l_vec(c(-1, 0, 1, 2), n_treated = c(5, 191, 60, 20))   # overall_att: 0, 0.70, 0.22, 0.07
 ```
 
-The choice matters. For SA on `mpdta`, the original CI for the first post-period effect is [-0.043, 0.003] (covers zero), while for the post-period average it is [-0.117, -0.038].
+**HonestDiD holds the weights fixed.** The target is `l' * beta` with `l` taken as known, so its standard error is `sqrt(l' V l)`. The estimator's own overall-ATT standard error also reflects uncertainty in the cohort shares that set those weights. When the two differ, the robust intervals inherit the narrower one and the breakdown value may overstate robustness. On `did::mpdta` clustered by state, `did`'s standard error for the simple ATT is 0.0155 analytically and 0.0171 with the bootstrap, while the fixed-weight combination has 0.0096, because 13 treated states pin the cohort shares down loosely. At the county level the two agree (0.0121 and 0.0117). `did_honest_sensitivity` reports `target_se` and adds a note when the estimator's SE exceeds 1.2 times it. Report both standard errors, and treat the breakdown as an upper bound when they differ. The robust intervals also inherit the thin-cluster problem: the tool notes event times in the target that rest on fewer than 10 treated clusters (on `mpdta` by state, e = 1, 2, 3 rest on 4, 1 and 1).
+
+**A window that cuts the target.** When a window leaves out late event times, the overall-ATT target covers the window only. The window can be the HonestDiD one (`max_post_periods` in the MCP) or an event window applied earlier (`max_e` given to `did_estimate` or `did_extract_event_study`; estimates record every post event time their sample observes, so the cut is detected). `did_honest_sensitivity` then labels the target "overall ATT over the window only", adds a note naming the event times left out and how to include them, and skips the standard-error comparison above, since the two no longer describe the same quantity. The power analysis (Step 4) applies no window of its own: it labels a target cut by `max_e` the same way, but with only `max_post_periods` cutting, its implied bias refers to the full overall ATT and the HonestDiD target to a different average.
+
+The choice matters. For SA on `mpdta`, the original CI for the first post-period effect is [-0.043, 0.003] (covers zero), while for the equally weighted post-period average it is [-0.117, -0.038] and for the overall ATT (weights 191, 60, 20, 20) [-0.063, -0.017].
 
 ### Complete Example
 
@@ -284,7 +301,9 @@ beta_sub  <- betahat[keep]
 sigma_sub <- sigma[keep, keep]
 n_pre  <- length(ps$pre)
 n_post <- length(ps$post)
-l_avg  <- target_l_vec(tVec[ps$post])   # target: average of the effects at e >= 0
+# target: overall ATT, effects at e >= 0 weighted by treated units (Step 4 helper)
+n_treated <- treated_units_by_event_time(mpdta, "countyreal", "year", "first.treat", tVec)
+l_avg  <- target_l_vec(tVec[ps$post], "overall_att", n_treated[ps$post])
 
 original_ci <- constructOriginalCS(
   betahat = beta_sub, sigma = sigma_sub,
@@ -295,8 +314,8 @@ honest_rm <- createSensitivityResults_relativeMagnitudes(
   numPrePeriods = n_pre, numPostPeriods = n_post,
   l_vec = l_avg, Mbarvec = c(0, 0.5, 1, 1.5, 2))
 print(honest_rm)
-# SA on mpdta: original [-0.117, -0.038]; Mbar = 0.5 [-0.155, 0.001];
-# Mbar = 1 [-0.211, 0.057]
+# SA on mpdta (county SEs): original [-0.063, -0.017]; Mbar = 0.5 [-0.086, 0.008];
+# Mbar = 1 [-0.119, 0.042]
 
 createSensitivityPlot_relativeMagnitudes(
   robustResults = honest_rm, originalResults = original_ci)
@@ -359,7 +378,7 @@ honest_rm_breakdown <- function(betahat, sigma, numPrePeriods, numPostPeriods,
 sens <- honest_rm_breakdown(beta_sub, sigma_sub, n_pre, n_post, l_vec = l_avg)
 cat(sprintf("Breakdown Mbar: %s%.2f\n",
             if (sens$censored) "at least " else "", sens$breakdown))
-# SA on mpdta: 0.48 (the grid alone gives 0: Mbar = 0 excludes zero, 0.5 does not)
+# SA on mpdta: 0.37 (the grid alone gives 0: Mbar = 0 excludes zero, 0.5 does not)
 ```
 
 Each bisection step is one more HonestDiD call (about 2.4 s on `mpdta`).
@@ -424,7 +443,8 @@ Fix the pre-period window before running the analysis, and report the full windo
 ps       <- validate_periods(tVec)
 pre_all  <- ps$pre
 pre_near <- pre_all[tVec[pre_all] >= -3]     # pre-specified shorter window
-l_avg    <- target_l_vec(tVec[ps$post])
+n_treated <- treated_units_by_event_time(mpdta, "countyreal", "year", "first.treat", tVec)
+l_avg    <- target_l_vec(tVec[ps$post], "overall_att", n_treated[ps$post])
 
 sens_window <- function(pre) {
   idx <- c(pre, ps$post)
@@ -436,7 +456,7 @@ bd_all  <- sens_window(pre_all)
 bd_near <- sens_window(pre_near)
 cat(sprintf("Breakdown (all pre-periods):      %.2f\n", bd_all$breakdown))
 cat(sprintf("Breakdown (pre-specified window): %.2f\n", bd_near$breakdown))
-# SA on mpdta: 0.48 (e = -4..-2) and 0.55 (e = -3, -2)
+# SA on mpdta: 0.37 (e = -4..-2) and 0.38 (e = -3, -2)
 ```
 
 **Reporting guidance:**
@@ -575,24 +595,27 @@ pre <- which(tVec < 0)
 pretest <- joint_pretrends_test(betahat[pre], sigma[pre, pre])
 slope_50 <- slope_for_power(sigma = sigma, targetPower = 0.50,
                             tVec = tVec, referencePeriod = -1)
-power_ctx <- assess_power_context(slope_50, betahat, tVec)
+n_treated <- treated_units_by_event_time(mpdta, "countyreal", "year", "first.treat", tVec)
+power_ctx <- assess_power_context(slope_50, betahat, tVec, n_treated = n_treated)
 
-# === 3. HonestDiD on the post-period average ===
+# === 3. HonestDiD on the overall ATT ===
 ps  <- validate_periods(tVec)
 idx <- c(ps$pre, ps$post)
 n_post <- length(ps$post)
 sens <- honest_rm_breakdown(betahat[idx], sigma[idx, idx],
                             numPrePeriods = length(ps$pre),
                             numPostPeriods = n_post,
-                            l_vec = target_l_vec(tVec[ps$post]))
+                            l_vec = target_l_vec(tVec[ps$post], "overall_att",
+                                                 n_treated[ps$post]))
 
 # === 4. Report ===
-cat(sprintf("Target: average of post-period effects e = %s\n",
-            paste(tVec[ps$post], collapse = ", ")))
+cat(sprintf("Target: overall ATT, effects at e = %s weighted by %s treated units\n",
+            paste(tVec[ps$post], collapse = ", "),
+            paste(n_treated[ps$post], collapse = ", ")))
 cat(sprintf("Original CI: [%.3f, %.3f]\n", sens$original$lb, sens$original$ub))
 cat(sprintf("Breakdown Mbar: %s%.2f\n",
             if (sens$censored) "at least " else "", sens$breakdown))
-# mpdta: original CI [-0.117, -0.038], breakdown 0.48
+# SA on mpdta (county SEs): original CI [-0.063, -0.017], breakdown 0.37
 ```
 
 ### CS (did) Path
@@ -625,16 +648,19 @@ pre <- which(tVec < ref)
 pretest <- joint_pretrends_test(betahat[pre], sigma[pre, pre])
 slope_50 <- slope_for_power(sigma = sigma, targetPower = 0.50,
                             tVec = tVec, referencePeriod = ref)
-power_ctx <- assess_power_context(slope_50, betahat, tVec, referencePeriod = ref)
+n_treated <- treated_units_by_event_time(mpdta, "countyreal", "year", "first.treat", tVec)
+power_ctx <- assess_power_context(slope_50, betahat, tVec, referencePeriod = ref,
+                                  n_treated = n_treated)
 
-# === 4. HonestDiD on the post-period average ===
+# === 4. HonestDiD on the overall ATT ===
 ps  <- validate_periods(tVec, reference = ref)
 idx <- c(ps$pre, ps$post)
 n_post <- length(ps$post)
 sens <- honest_rm_breakdown(betahat[idx], sigma[idx, idx],
                             numPrePeriods = length(ps$pre),
                             numPostPeriods = n_post,
-                            l_vec = target_l_vec(tVec[ps$post]))
+                            l_vec = target_l_vec(tVec[ps$post], "overall_att",
+                                                 n_treated[ps$post]))
 createSensitivityPlot_relativeMagnitudes(
   robustResults = sens$robust, originalResults = sens$original)
 
@@ -642,12 +668,12 @@ createSensitivityPlot_relativeMagnitudes(
 overall_att <- aggte(cs_out, type = "simple", bstrap = FALSE, cband = FALSE)
 cat(sprintf("Overall ATT: %.4f (SE: %.4f)\n",
             overall_att$overall.att, overall_att$overall.se))
-cat(sprintf("Post-period average: original CI [%.3f, %.3f]\n",
+cat(sprintf("Overall-ATT target: original CI [%.3f, %.3f]\n",
             sens$original$lb, sens$original$ub))
 cat(sprintf("Breakdown Mbar: %s%.2f\n",
             if (sens$censored) "at least " else "", sens$breakdown))
-# mpdta: overall ATT -0.0398 (SE 0.0121); original CI [-0.116, -0.039];
-# breakdown 0.48
+# CS on mpdta (county SEs): overall ATT -0.0398 (SE 0.0121), equal to the fixed-weight
+# target estimate; original CI [-0.063, -0.017]; breakdown 0.36
 ```
 
 ---
@@ -696,7 +722,7 @@ final_evidence_assessment <- function(att, att_se, bias_ratio, pretest_pval,
 }
 ```
 
-`breakdown_m` is the breakdown value from [Finding the Breakdown Value](#finding-the-breakdown-value) (0 when the original CI covers zero); a censored "at least" value counts at its lower bound.
+`breakdown_m` is the breakdown value from [Finding the Breakdown Value](#finding-the-breakdown-value) (0 when the original CI covers zero); a censored "at least" value counts at its lower bound. Pass `att` and `att_se` from the same target as `breakdown_m`; when the estimator's own standard error exceeds the fixed-weight `target_se` (see [Choosing the Target](#choosing-the-target)), use the larger one for `att_se`, and carry any thin-cluster note on the target into the write-up next to the verdict.
 
 **Verdict Interpretation:**
 
@@ -710,6 +736,20 @@ final_evidence_assessment <- function(att, att_se, bias_ratio, pretest_pval,
 | UNINFORMATIVE | Not significant; CI includes effects larger than `null_margin` | The data cannot distinguish no effect from a meaningful one |
 | INCONCLUSIVE | Not significant with no margin given, or within the margin but the pre-test fails | State what would be needed to conclude |
 
+**State the verdict as conditions.** Put the label beside the statements it rests on. For
+`mpdta` clustered by state (verdict FRAGILE, because the breakdown is below 1):
+
+- The overall ATT is −0.040, 95% CI [−0.073, −0.006] (`did`'s multiplier bootstrap), from
+  29 state clusters, 13 of them treated.
+- If post-treatment changes in the violation of parallel trends stay below 0.39 times the
+  largest pre-treatment change, the 95% interval for the overall ATT excludes zero. This
+  bound is optimistic: HonestDiD's fixed-weight standard error is 0.0096, against 0.0171
+  from `did`'s bootstrap.
+- A linear pre-trend that the pre-test misses half the time would, if it continued, bias the
+  overall ATT by 0.035, 89% of the estimate.
+- The result assumes parallel trends, no anticipation, and that clustering by state captures
+  the dependence. A passed pre-test does not validate identification; it may lack power.
+
 **Usage example** (after the CS template above):
 ```r
 final_evidence_assessment(
@@ -719,7 +759,7 @@ final_evidence_assessment(
   pretest_pval = pretest$p_value,
   breakdown_m = sens$breakdown,
   estimators_agree = TRUE,     # e.g. cv < 0.2 in Step 3's comparison
-  null_margin = 0.02)          # smallest effect that would matter (log points)
-# mpdta: significant, powered (0.44), pre-test passes (0.13), but the
+  null_margin = 0.02)          # smallest effect that would matter, in outcome units (0.02 in logs, about 2%)
+# mpdta: significant, powered (0.53), pre-test passes (0.13), but the
 # breakdown is below 1 -> FRAGILE
 ```

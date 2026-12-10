@@ -1,172 +1,277 @@
-# DID Analysis Report
+# Difference-in-differences report
 
-Generated: 2026-12-09 18:30:29
-
-Handles included: 14
-
-## Contents
-
-- [Step 1 — Panel and Design](#step-1--panel-and-design)
-- [Step 2 — TWFE Diagnostics](#step-2--twfe-diagnostics)
-- [Step 3 — Estimates](#step-3--estimates)
-- [Step 4 — Power Analysis](#step-4--power-analysis)
-- [Step 5 — Sensitivity](#step-5--sensitivity)
-- [Plots](#plots)
+Generated 2026-12-09 22:56. The summary comes first; the sections then follow the five steps, and the session's object handles are listed at the end.
 
 ---
+## Contents
 
-## Step 1 — Panel and Design
+- [Summary](#summary)
+- [1. Design](#1-design)
+- [2. TWFE diagnostics](#2-twfe-diagnostics)
+- [3. Estimates](#3-estimates)
+- [4. Pre-trend power](#4-pre-trend-power)
+- [5. Sensitivity](#5-sensitivity)
+- [Figures](#figures)
+- [Session objects](#session-objects)
 
-### panel_1 (panel)
-- rows: 2500
-- columns: year, countyreal, lpop, lemp, first.treat, treat
 
-### design_profile_1 (design profile)
-- timing: STAGGERED
-- route: STAGGERED
-- n_units: 500, n_periods: 5
-- n_cohorts: 3 (2004, 2006, 2007)
-- balanced: TRUE, absorbing: TRUE
-- ever-treated: 191, never-treated: 309
+## Summary
 
-## Step 2 — TWFE Diagnostics
+- **Design**: staggered adoption; 500 units over 5 periods; treatment cohorts 2004, 2006, 2007; 309 never-treated units.
+- **Assignment**: Treatment timing is constant within state (29 groups, 13 treated). If treatment was assigned by state, cluster by it (cluster_var = "state"); clustering by unit would understate uncertainty.
+- **Main estimate** (Callaway–Sant'Anna): overall ATT -0.03976 (SE 0.01708, 95% CI [-0.07325, -0.006279]), the average effect over treated unit-periods (did's simple aggregation: each post-treatment cohort-period cell weighted by cohort size). Standard errors cluster by state: 29 clusters, 13 with treated units.
+- **Pre-trend power** (reference period -1): the pre-test would detect a linear pre-trend of slope 0.03374 per period, in outcome units, with 80% power; if the trend continued after treatment, it would bias the overall ATT by 0.05229 (131% of its estimate).
+- **Sensitivity** (HonestDiD, relative magnitudes): the overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20) = -0.03976; original 95% CI [-0.05861, -0.02092]; breakdown Mbar = 0.39 (rounded down).
 
-### twfe_diagnostic_1 (TWFE diagnostic)
+### Cautions
+
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+- The target uses event times that rest on fewer than 10 treated clusters of state (e = 1: 4; e = 2: 1; e = 3: 1); the robust intervals inherit their standard errors, which can be too small.
+- HonestDiD treats the event-time weights as fixed: its original CI uses a standard error of 0.00962 for the overall ATT, while the estimator's own standard error, which also reflects uncertainty in the cohort shares, is 0.0171. The robust intervals are narrower to a similar degree, so the breakdown value may overstate robustness.
+
+
+## 1. Design
+
+### Design
+_handle `design_profile_1`_
+
+- timing: STAGGERED; route: STAGGERED
+- 500 units, 5 periods; treatment cohorts: 2004, 2006, 2007
+- ever treated: 191; never treated: 309
+- balanced: TRUE; absorbing: TRUE
+- assignment level: Treatment timing is constant within state (29 groups, 13 treated). If treatment was assigned by state, cluster by it (cluster_var = "state"); clustering by unit would understate uncertainty.
+
+## 2. TWFE diagnostics
+
+### TWFE diagnostics
+_handle `twfe_diagnostic_1`_
+
+These describe the comparisons a two-way fixed-effects regression makes; they do not measure its bias, and they do not test the design.
+
 - **overall severity**: MILD
-- bacon: forbidden weight (later vs earlier/always treated) = 5.39% (MINIMAL), overall β = -0.03655 across 9 2×2 pairs
-- weights (MILD): sum of negative weights = 0.01085, negative-weight cells = 6.87% (271 positive / 20 negative), sensitivity σ_fe/|β| = 2.26, TWFE β = -0.03655
+- Goodman-Bacon decomposition: forbidden comparisons (later- vs earlier- or always-treated units) carry 5.39% of the TWFE weight (MINIMAL); TWFE β = -0.03655 across 9 2×2 comparisons
+- TwoWayFEWeights (MILD): 20 of 291 treated cells get negative weights (6.87%); negative weights sum to -0.01085; σ_fe/|β| = 2.26; TWFE β = -0.03655
 - recommendation: Report TWFE alongside at least one robust estimator (CS) as a robustness check.
 
-## Step 3 — Estimates
+## 3. Estimates
 
-### Estimator Agreement
+### Estimator comparison
 
-| Handle | Estimator | Overall ATT |
+| Estimator | Comparison group | Overall ATT |
 |---|---|---:|
-| estimate_1 | cs | -0.03976 |
-| estimate_2 | sa | -0.03995 |
-| estimate_3 | bjs | -0.04771 |
-| estimate_4 | did2s | -0.04771 |
-| estimate_5 | staggered | -0.04705 |
+| Callaway–Sant'Anna | not-yet-treated units | -0.03976 |
+| Sun–Abraham | never-treated units | -0.03995 |
+| Imputation (Borusyak–Jaravel–Spiess) | not-yet-treated units | -0.04771 |
+| Two-stage DiD (Gardner) | not-yet-treated units | -0.04771 |
+| Roth–Sant'Anna (staggered) | not-yet-treated units | -0.04705 |
 
-- median ATT: -0.04705
-- std: 0.00419
-- range: [-0.04771, -0.03976]
-- signs: 0 positive, 5 negative
+Median -0.04705, standard deviation 0.00419, range [-0.04771, -0.03976]; 0 positive, 5 negative.
 
-> Estimators agree qualitatively (same sign, dispersion <50% of |median|).
+> Same sign, and dispersion below half the median. The estimators target the same average but differ in comparison groups and in how they estimate untreated outcomes, so agreement shows the answer does not hinge on those choices. It is not independent confirmation: every estimator uses the same data and relies on parallel trends.
 
-### estimate_1 (estimate: cs)
-- overall ATT: -0.03976 (SE 0.01245, 95% CI [-0.06417, -0.01536])
-- n_obs = 2500, n_units = 500, n_cohorts = 3
-- event study: 8 points, event_time ∈ [-4, 3]
-  - | event_time | estimate |
-    |---:|---:|
-    | -4 | 0.003306 |
-    | -3 | 0.02696 |
-    | -2 | 0.02427 |
-    | -1 | 0 |
-    | 0 | -0.01892 |
-    | 1 | -0.05359 |
-    | 2 | -0.1363 |
-    | 3 | -0.1008 |
 
-### estimate_2 (estimate: sa)
-- overall ATT: -0.03995 (SE 0.0118, 95% CI [-0.06307, -0.01683])
-- n_obs = 2500, n_units = 500, n_cohorts = 3
-- event study: 7 points, event_time ∈ [-4, 3]
-  - | event_time | estimate |
-    |---:|---:|
-    | -4 | 0.003306 |
-    | -3 | 0.02502 |
-    | -2 | 0.02446 |
-    | 0 | -0.01993 |
-    | 1 | -0.05096 |
-    | 2 | -0.1373 |
-    | 3 | -0.1008 |
+### Callaway–Sant'Anna
+_handle `estimate_1`_
 
-### estimate_3 (estimate: bjs)
-- overall ATT: -0.04771 (SE 0.01322, 95% CI [-0.07363, -0.02179])
-- n_obs = 2500, n_units = 500, n_cohorts = 3
-- event study: 7 points, event_time ∈ [-4, 3]
-  - | event_time | estimate |
-    |---:|---:|
-    | -4 | -0.001395 |
-    | -3 | 0.02384 |
-    | -2 | 0.02168 |
-    | 0 | -0.03107 |
-    | 1 | -0.05223 |
-    | 2 | -0.1361 |
-    | 3 | -0.1047 |
+- overall ATT: -0.03976 (SE 0.01708, 95% CI [-0.07325, -0.006279])
+- estimand: the average effect over treated unit-periods (did's simple aggregation: each post-treatment cohort-period cell weighted by cohort size)
+- comparison group: not-yet-treated units
+- Standard errors cluster by state: 29 clusters, 13 with treated units.
+- sample: n_obs = 2500, n_units = 500, n_cohorts = 3
 
-### estimate_4 (estimate: did2s)
-- overall ATT: -0.04771 (SE 0.01348, 95% CI [-0.07413, -0.02129])
-- n_obs = 2500, n_units = 500, n_cohorts = 3
-- event study: 7 points, event_time ∈ [-4, 3]
-  - | event_time | estimate |
-    |---:|---:|
-    | -4 | -0.009849 |
-    | -3 | 0.009536 |
-    | -2 | 0.007644 |
-    | 0 | -0.03107 |
-    | 1 | -0.05223 |
-    | 2 | -0.1361 |
-    | 3 | -0.1047 |
+Event study:
 
-### estimate_5 (estimate: staggered)
+| Event time | Estimate | SE | Treated cohorts | Treated clusters |
+|---:|---:|---:|---|---:|
+| -4 | 0.003306 | 0.04014 | 2007 | 9 |
+| -3 | 0.02696 | 0.0288 | 2006, 2007 | 12 |
+| -2 | 0.02427 | 0.02249 | 2006, 2007 | 12 |
+| -1 | 0 (reference) |  |  |  |
+| 0 | -0.01892 | 0.00989 | 2004, 2006, 2007 | 13 |
+| 1 | -0.05359 | 0.02224 | 2004, 2006 | 4 |
+| 2 | -0.1363 | 0.02055 | 2004 | 1 |
+| 3 | -0.1008 | 0.02206 | 2004 | 1 |
+
+Notes:
+
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+
+### Sun–Abraham
+_handle `estimate_2`_
+
+- overall ATT: -0.03995 (SE 0.01025, 95% CI [-0.06003, -0.01987])
+- estimand: the average effect over treated unit-periods (fixest's ATT aggregation of the cohort-period effects)
+- comparison group: never-treated units
+- Standard errors cluster by state: 29 clusters, 13 with treated units.
+- sample: n_obs = 2500, n_units = 500, n_cohorts = 3
+
+Event study:
+
+| Event time | Estimate | SE | Treated cohorts | Treated clusters |
+|---:|---:|---:|---|---:|
+| -4 | 0.003306 | 0.03981 | 2007 | 9 |
+| -3 | 0.02502 | 0.02875 | 2006, 2007 | 12 |
+| -2 | 0.02446 | 0.02205 | 2006, 2007 | 12 |
+| 0 | -0.01993 | 0.009971 | 2004, 2006, 2007 | 13 |
+| 1 | -0.05096 | 0.01941 | 2004, 2006 | 4 |
+| 2 | -0.1373 | 0.02369 | 2004 | 1 |
+| 3 | -0.1008 | 0.02123 | 2004 | 1 |
+
+Notes:
+
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+
+### Imputation (Borusyak–Jaravel–Spiess)
+_handle `estimate_3`_
+
+- overall ATT: -0.04771 (SE 0.01866, 95% CI [-0.08429, -0.01113])
+- estimand: the average effect over treated unit-periods (the imputation estimator's static ATT)
+- comparison group: not-yet-treated units
+- Standard errors cluster by state: 29 clusters, 13 with treated units.
+- sample: n_obs = 2500, n_units = 500, n_cohorts = 3
+
+Event study:
+
+| Event time | Estimate | SE | Treated cohorts | Treated clusters |
+|---:|---:|---:|---|---:|
+| -4 | -0.001395 | 0.03727 | 2007 | 9 |
+| -3 | 0.02384 | 0.02943 | 2006, 2007 | 12 |
+| -2 | 0.02168 | 0.02139 | 2006, 2007 | 12 |
+| 0 | -0.03107 | 0.02104 | 2004, 2006, 2007 | 13 |
+| 1 | -0.05223 | 0.03196 | 2004, 2006 | 4 |
+| 2 | -0.1361 | 0.01862 | 2004 | 1 |
+| 3 | -0.1047 | 0.01839 | 2004 | 1 |
+
+Notes:
+
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+
+### Two-stage DiD (Gardner)
+_handle `estimate_4`_
+
+- overall ATT: -0.04771 (SE 0.02171, 95% CI [-0.09026, -0.005158])
+- estimand: the average effect over treated unit-periods (the two-stage static ATT)
+- comparison group: not-yet-treated units
+- Standard errors cluster by state: 29 clusters, 13 with treated units.
+- sample: n_obs = 2500, n_units = 500, n_cohorts = 3
+
+Event study:
+
+| Event time | Estimate | SE | Treated cohorts | Treated clusters |
+|---:|---:|---:|---|---:|
+| -4 | -0.009849 | 0.01289 | 2007 | 9 |
+| -3 | 0.009536 | 0.008443 | 2006, 2007 | 12 |
+| -2 | 0.007644 | 0.006621 | 2006, 2007 | 12 |
+| 0 | -0.03107 | 0.02186 | 2004, 2006, 2007 | 13 |
+| 1 | -0.05223 | 0.03339 | 2004, 2006 | 4 |
+| 2 | -0.1361 | 0.01862 | 2004 | 1 |
+| 3 | -0.1047 | 0.01839 | 2004 | 1 |
+
+Notes:
+
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+- did2s pre-period coefficients are not comparable placebo estimates (the first stage uses the same units' pre-treatment observations, so pre-period residuals are mechanically small). Pre-trend power and HonestDiD results built on them should be read with caution; prefer cs or sa for Steps 4-5.
+
+### Roth–Sant'Anna (staggered)
+_handle `estimate_5`_
+
 - overall ATT: -0.04705 (SE 0.01161, 95% CI [-0.06982, -0.02429])
-- n_obs = 2500, n_units = 500, n_cohorts = 3
-- event study: 8 points, event_time ∈ [-4, 3]
-  - | event_time | estimate |
-    |---:|---:|
-    | -4 | -0.1356 |
-    | -3 | 0.0164 |
-    | -2 | 0.01198 |
-    | -1 | 0 |
-    | 0 | -0.01749 |
-    | 1 | -0.07054 |
-    | 2 | -0.1615 |
-    | 3 | -0.1138 |
+- estimand: the average effect over treated unit-periods (staggered's simple estimand: cohort-period effects weighted by cohort size)
+- comparison group: not-yet-treated units
+- Standard errors cluster by state: 29 clusters, 13 with treated units (requested, but this estimator did not apply it).
+- sample: n_obs = 2500, n_units = 500, n_cohorts = 3
 
-### event_study_1 (event study)
-- event times: -4, -3, -2, 0, 1, 2, 3
-- covariance: full (source: influence_function)
+Event study:
 
-## Step 4 — Power Analysis
+| Event time | Estimate | SE | Treated cohorts | Treated clusters |
+|---:|---:|---:|---|---:|
+| -4 | -0.1356 | 0.05286 | 2007 | 9 |
+| -3 | 0.0164 | 0.03686 | 2006, 2007 | 12 |
+| -2 | 0.01198 | 0.03586 | 2006, 2007 | 12 |
+| -1 | 0 (reference) |  |  |  |
+| 0 | -0.01749 | 0.01203 | 2004, 2006, 2007 | 13 |
+| 1 | -0.07054 | 0.01646 | 2004, 2006 | 4 |
+| 2 | -0.1615 | 0.03115 | 2004 | 1 |
+| 3 | -0.1138 | 0.03406 | 2004 | 1 |
 
-### power_result_1 (power analysis)
-- reference period: -1; hypothesized trend = slope × (t + 1)
-- detectable slope at power = 0.50: 0.01364
-- detectable slope at power = 0.80: 0.0206
+Notes:
 
-## Step 5 — Sensitivity
+- Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.
+- staggered cannot cluster: its standard errors treat units as independent, so they ignore the grouping by state.
+- staggered pre-period coefficients are not comparable placebo estimates (staggered uses efficient-weighted contrasts under random timing, not the g-1 baseline 2x2 contrasts). Pre-trend power and HonestDiD results built on them should be read with caution; prefer cs or sa for Steps 4-5.
 
-### honest_result_1 (sensitivity: relative_magnitudes)
-- HonestDiD target: average of post-period effects e=0..3
-- breakdown Mbar: 0.477. Definition: the largest tested Mbar whose robust CI still excludes zero.
+### Event study for Steps 4 and 5 (Callaway–Sant'Anna)
+_handle `event_study_1`_
+
+- event times: -4, -3, -2, 0, 1, 2, 3; reference period: -1
+- covariance: full (source: influence_function_clustered)
+
+## 4. Pre-trend power
+
+### Pre-trend power
+_handle `power_result_1`_
+
+- reference period: -1; hypothesized trend = slope × (t + 1), in outcome units
+- detectable slope at power = 0.50: 0.02272 per period; if the trend continued after treatment, it would bias the overall ATT by 0.03521 (89% of its estimate)
+- detectable slope at power = 0.80: 0.03374 per period; if the trend continued after treatment, it would bias the overall ATT by 0.05229 (131% of its estimate)
+
+## 5. Sensitivity
+
+### HonestDiD sensitivity (relative magnitudes)
+_handle `honest_result_1`_
+
+- HonestDiD target: overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)
+- target estimate: -0.03976 (SE 0.009615 from the event-study covariance, with the target weights held fixed)
+- original (non-robust) 95% CI: [-0.05861, -0.02092]
+- breakdown Mbar: 0.39 (rounded down). Definition: the largest tested Mbar whose robust CI still excludes zero.
 - n_pre = 3, n_post = 4
-- original (non-robust) CI: [-0.1157, -0.03906]
-- robust CIs by Mbar:
-  - | Mbar | lb | ub |
-    |---:|---:|---:|
-    | 0 | -0.1147 | -0.04033 |
-    | 0.5 | -0.1539 | 0.001958 |
-    | 1 | -0.2111 | 0.06148 |
-    | 1.5 | -0.2737 | 0.1241 |
-    | 2 | -0.3364 | 0.1876 |
 
-## Plots
+| Mbar | Robust lower | Robust upper |
+|---:|---:|---:|
+| 0 | -0.05833 | -0.02137 |
+| 0.5 | -0.09721 | 0.009432 |
+| 1 | -0.1434 | 0.05525 |
+| 1.5 | -0.1904 | 0.1022 |
+| 2 | -0.1923 | 0.1496 |
 
-### plot_1 (plot)
-- path: rollout.png
-- kind: rollout
+Notes:
 
-### plot_2 (plot)
-- path: event-study.png
-- kind: event_study
+- The target uses event times that rest on fewer than 10 treated clusters of state (e = 1: 4; e = 2: 1; e = 3: 1); the robust intervals inherit their standard errors, which can be too small.
+- HonestDiD treats the event-time weights as fixed: its original CI uses a standard error of 0.00962 for the overall ATT, while the estimator's own standard error, which also reflects uncertainty in the cohort shares, is 0.0171. The robust intervals are narrower to a similar degree, so the breakdown value may overstate robustness.
 
-### plot_3 (plot)
-- path: honestdid.png
-- kind: honest_sensitivity
+## Figures
 
+![rollout plot](rollout.png)
+
+*rollout plot* (handle `plot_1`)
+
+![Callaway–Sant'Anna event study, mpdta](event-study.png)
+
+*Callaway–Sant'Anna event study, mpdta* (handle `plot_2`)
+
+![HonestDiD relative magnitudes: overall ATT](honestdid.png)
+
+*HonestDiD relative magnitudes: overall ATT* (handle `plot_3`)
+
+
+## Session objects
+
+Handles let a follow-up tool call or the replay export refer to each result.
+
+| Handle | Kind | Details |
+|---|---|---|
+| `design_profile_1` | design profile |  |
+| `estimate_1` | estimate |  |
+| `estimate_2` | estimate |  |
+| `estimate_3` | estimate |  |
+| `estimate_4` | estimate |  |
+| `estimate_5` | estimate |  |
+| `event_study_1` | event study |  |
+| `honest_result_1` | honest result |  |
+| `panel_1` | panel | 2500 rows; columns year, countyreal, lpop, lemp, first.treat, treat, state |
+| `plot_1` | plot |  |
+| `plot_2` | plot |  |
+| `plot_3` | plot |  |
+| `power_result_1` | power result |  |
+| `twfe_diagnostic_1` | twfe diagnostic |  |
 

@@ -15,7 +15,7 @@ description: >
   (DIDmultiplegtDYN, fect, contdid, DIDHAD, triplediff, synthdid).
 metadata:
   author: Xianyang Zhang
-  version: "2.1.1"
+  version: "2.2.0"
   category: statistics
   tags: "causal-inference, difference-in-differences, econometrics, event-study, R"
 ---
@@ -89,22 +89,23 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 
 | Workflow step | Tool-aware path | Code-gen fallback |
 |---|---|---|
-| Runtime check | `did_ping` → R version, bridge PID, package provenance | `Rscript scripts/package-status.R` |
+| Runtime check | `did_ping` → R version, bridge PID, package provenance, and `setup` (`ready`, `missing_required`, `install_command`; show the user `install_command` when `ready` is false) | `Rscript scripts/package-status.R` |
 | Load panel (csv or parquet) | `did_load_panel` → returns `panel_N` handle | `read.csv` / `arrow::read_parquet` |
 | Integrity checks | `did_check_panel` → structured report | Six `check_*` function bodies in step-1 guide |
-| Design profile | `did_profile_design` → returns `design_profile_N` handle | `profile_did_design()` in step-1 guide |
+| Design profile | `did_profile_design` → returns `design_profile_N` handle, with `assignment_levels` and `assignment_note` when treatment was assigned above the unit | `profile_did_design()` in step-1 guide |
 | Never-treated recode | `did_recode_never_treated` → new `panel_M` | `recode_never_treated()` in step-1 guide |
 | Rollout plot | `did_plot_rollout` → `plot_N` handle (PNG path) | `panelView::panelview()` |
 | TWFE diagnostics (Step 2) | `did_diagnose_twfe` → `twfe_diagnostic_N` | `bacondecomp::bacon` + `TwoWayFEWeights::twowayfeweights` |
 | Estimate (Step 3) | `did_estimate` with estimator ∈ {cs, sa, bjs, did2s, staggered} → `estimate_N`; CS `base_period` defaults to `"universal"`; pass `seed` for reproducible bootstrap draws; covariates (`xformla_vars`) work for cs, sa, did2s, and bjs, and staggered rejects them | Per-package bodies in step-3 guide |
 | Compare estimators | `did_compare_estimators` → envelopes + wide table | Loop over estimators manually |
 | Extract event study | `did_extract_event_study` → `event_study_N` with `{betahat, sigma, tVec}`; pass `min_e` / `max_e` to trim long event windows before Step 4/5 | `HonestDiD:::sunab_beta_vcv` / `aggte(type="dynamic")` |
-| Power analysis (Step 4) | `did_power_analysis` → `power_result_N` (no `alpha` argument) | `pretrends::slope_for_power()` |
-| HonestDiD sensitivity (Step 5) | `did_honest_sensitivity` → `honest_result_N`; `target` defaults to `"post_average"` (`"first_post"` or a custom `l_vec` also work); `breakdown_M` is the largest tested M whose robust CI excludes zero, read with `breakdown_censored` and `significant_original` | `createSensitivityResults_relativeMagnitudes()` |
+| Power analysis (Step 4) | `did_power_analysis` → `power_result_N`; optional `target` and `seed`; each detectable `slope` (outcome units per period) carries `implied_bias` and `bias_ratio` for the target; no `alpha` argument | `pretrends::slope_for_power()` |
+| HonestDiD sensitivity (Step 5) | `did_honest_sensitivity` → `honest_result_N`; `target` defaults to `"overall_att"` (post effects weighted by treated units; `"post_average"`, `"first_post"` or a custom `l_vec` also work); returns `target_estimate`, `target_se` and `notes` (read the notes: thin clusters, fixed-weight SE); `breakdown_M` is the largest tested M whose robust CI excludes zero, read with `breakdown_censored` and `significant_original` | `createSensitivityResults_relativeMagnitudes()` |
 | DRDID (covariate DiD) | `did_drdid` → `estimate_N` | `DRDID::drdid()` |
 | Event-study / sensitivity plot | `did_plot` (auto-picks kind from source handle) | `ggdid`, `iplot`, `createSensitivityPlot_relativeMagnitudes` |
 | Narrative summary | `did_report` → markdown across every handle in the session | Manual write-up |
 | Session management | `did_session` (list / inspect / drop / status) | n/a |
+| Replay export | `did_export_replay` → agent-free folder; `Rscript analysis.R` reruns it and prints `REPLAY MATCH` or `REPLAY MISMATCH`. Call it at the end with a durable absolute `dir`; data are copied only with `include_data` | n/a |
 
 ### Rules in tool-aware mode
 
@@ -113,7 +114,8 @@ Before Step 1, check whether `did_ping` is available. If the tool call round-tri
 3. **Trust the standardized envelope.** `did_estimate` / `did_compare_estimators` return a consistent `{overall, event_study, metadata, handle}` shape; interpret that rather than parsing raw R objects. For `bjs` and `did2s`, `overall` is the package's static ATT, not an average of event-study horizons.
 4. **Always read the `warnings` array on every tool response.** Diagonal-fallback sigma, skipped sub-computations, T/cohort < 3, non-PSD VCOV, and other caveats surface there; propagate them to the user's reading of the result.
 5. **Fall back to code-gen for capabilities the MCP doesn't expose yet.** Not every step guide code block has a tool — e.g., CS compositional diagnostics, wild-cluster bootstrap, and the advanced methods for reversible/continuous treatment. When you need something outside the table above, generate R code from the step guide.
-6. **Prefer `did_extract_event_study` before Step 4 / Step 5.** Both `did_power_analysis` and `did_honest_sensitivity` consume the canonical `event_study` handle; feeding them raw estimate handles is an error. For `did2s`, extraction retains the full covariance matrix aligned by coefficient names; do not reconstruct it from standard errors alone.
+6. **Cluster at the assignment level.** After `did_profile_design`, if `assignment_note` is present, pass that column as `cluster_var` to every `did_estimate` / `did_compare_estimators` call and tell the user you did. Report the treated-cluster counts (`metadata.clusters`) and relay any few-cluster or event-time cautions; `staggered` cannot cluster.
+7. **Prefer `did_extract_event_study` before Step 4 / Step 5.** Both `did_power_analysis` and `did_honest_sensitivity` consume the canonical `event_study` handle; feeding them raw estimate handles is an error. For `did2s`, extraction retains the full covariance matrix aligned by coefficient names; do not reconstruct it from standard errors alone.
 
 ### Canonical route in tool-aware mode
 
@@ -129,6 +131,7 @@ did_load_panel → did_check_panel → did_profile_design
                                    → did_honest_sensitivity
                                    → did_plot  (on event_study or honest_result)
                                    → did_report  (optional narrative)
+                                   → did_export_replay  (durable absolute dir)
 ```
 
 When the tools do not appear in your tool list, use code-gen. MCP registration is managed separately by the client; installed-help lookup remains available without MCP.
@@ -250,7 +253,7 @@ Purpose:
 
 Expected output:
 
-- HonestDiD intervals or breakdown-`M` interpretation, naming the target (the post-period average by default)
+- HonestDiD intervals or breakdown-`M` interpretation, naming the target (the overall ATT, weighted by treated units, by default)
 - A final evidence assessment, not just a plot
 
 ## High-Level Routing Rules
@@ -321,6 +324,7 @@ When in doubt, open the relevant step guide first and the package quick start se
 
 | File | Use |
 |---|---|
+| `METHOD_MATRIX.md` | Support ledger: which methods a `did_*` tool runs and tests, and which are code generation only |
 | `references/did-master-guide.md` | Condensed practitioner guide across the full 5-step workflow |
 | `references/did-step-1-treatment-structure.md` | Design profiling and routing |
 | `references/did-step-2-diagnostics.md` | TWFE diagnostics |

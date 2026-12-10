@@ -1,0 +1,6 @@
+{
+  "handle": "report_1",
+  "path": "report_1.md",
+  "n_handles": 14,
+  "preview": "# Difference-in-differences report\n\nGenerated 2026-12-09 22:56. The summary comes first; the sections then follow the five steps, and the session's object handles are listed at the end.\n\n---\n\n## Summary\n\n- **Design**: staggered adoption; 500 units over 5 periods; treatment cohorts 2004, 2006, 2007; 309 never-treated units.\n- **Assignment**: Treatment timing is constant within state (29 groups, 13 treated). If treatment was assigned by state, cluster by it (cluster_var = \"state\"); clustering by unit would understate uncertainty.\n- **Main estimate** (Callaway–Sant'Anna): overall ATT -0.03976 (SE 0.01708, 95% CI [-0.07325, -0.006279]), the average effect over treated unit-periods (did's simple aggregation: each post-treatment cohort-period cell weighted by cohort size). Standard errors cluster by state: 29 clusters, 13 with treated units.\n- **Pre-trend power** (reference period -1): the pre-test would detect a linear pre-trend of slope 0.03374 per period, in outcome units, with 80% power;"
+}

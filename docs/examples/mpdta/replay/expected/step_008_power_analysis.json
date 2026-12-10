@@ -1,0 +1,42 @@
+{
+  "handle": "power_result_1",
+  "source_event_study": "event_study_1",
+  "reference_period": -1,
+  "tVec": [
+    -4,
+    -3,
+    -2,
+    0,
+    1,
+    2,
+    3
+  ],
+  "detectable_slopes": [
+    {
+      "target_power": 0.5,
+      "slope": 0.0227170679364433,
+      "implied_bias": 0.0352075520252094,
+      "bias_ratio": 0.885421071986109
+    },
+    {
+      "target_power": 0.8,
+      "slope": 0.0337366845502643,
+      "implied_bias": 0.0522860643717155,
+      "bias_ratio": 1.31492195574377
+    }
+  ],
+  "target": {
+    "target": "overall_att",
+    "target_label": "overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)",
+    "l_vec": [
+      0.656357388316151,
+      0.206185567010309,
+      0.0687285223367698,
+      0.0687285223367698
+    ],
+    "estimate": -0.0397636256230434
+  },
+  "notes": [],
+  "pretrends": null,
+  "seed_used": 20260101
+}

@@ -19,6 +19,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { randomBytes } from "node:crypto";
 import type { ServerConfig } from "./config.js";
+import { recordCalls } from "./engine/callRecorder.js";
 import { createSessionStore } from "./engine/session.js";
 import { WorkerPool, type WorkerPoolConfig } from "./engine/workerPool.js";
 import { installShutdownHandlers } from "./shutdown.js";
@@ -43,6 +44,8 @@ export async function createDidMcpServer(
   const store = createSessionStore("s_" + randomBytes(6).toString("hex"));
   const pool = new WorkerPool(store, poolConfig(config));
   await pool.start();
+  // Every R call a tool makes goes through the recorder (see did_export_replay).
+  const recordingPool = recordCalls(store, pool);
 
   const server = new Server(
     { name: SERVER_NAME, version },
@@ -52,7 +55,7 @@ export async function createDidMcpServer(
     tools: [...registry.list()],
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) =>
-    registry.call(request.params.name, request.params.arguments, { store, pool }),
+    registry.call(request.params.name, request.params.arguments, { store, pool: recordingPool }),
   );
 
   return { server, cleanup: () => pool.stop() };

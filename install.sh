@@ -8,13 +8,16 @@
 #    with `claude mcp add --scope user`, which writes ~/.claude.json.
 #
 # Run ./install.sh --help for options. Without a terminal and without --yes, step 3
-# is skipped and the commands to finish by hand are printed.
+# is skipped and the commands to finish by hand are printed. ./install.sh --check
+# reports what is installed and what is missing, and writes nothing (with the claude
+# CLI on PATH, its `claude mcp get did-mcp` starts did-mcp once for a health check).
 #
 # ## Contents
 # - [Configuration](#configuration)
 # - [Helpers](#helpers)
 # - [Links](#links)
 # - [did-mcp server](#did-mcp-server)
+# - [Check](#check)
 # - [Main](#main)
 
 set -euo pipefail
@@ -34,6 +37,7 @@ MCP_NAME="did-mcp"
 FALLBACK_MIN_NODE_MAJOR=22
 
 ASSUME_YES=0
+CHECK_ONLY=0
 SKIP_MCP=0
 REGISTER=1
 R_PATH_ARG=""
@@ -50,6 +54,7 @@ optionally builds the did-mcp server and registers it with Claude Code (user sco
 
 Options:
   -y, --yes          Don't prompt: build did-mcp and register it.
+      --check        Report what is installed and what is missing; write nothing.
       --no-mcp       Only link the skill and workflow.
       --no-register  Build did-mcp but print the `claude mcp add` command
                      instead of running it.
@@ -78,6 +83,7 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       -y|--yes) ASSUME_YES=1 ;;
+      --check) CHECK_ONLY=1 ;;
       --no-mcp) SKIP_MCP=1 ;;
       --no-register) REGISTER=0 ;;
       --r-path)
@@ -135,14 +141,20 @@ want_mcp() {
   return 1
 }
 
+# The oldest Node.js major version did-mcp supports (mcp/package.json engines.node).
+min_node_major() {
+  local major
+  major="$(node -p 'String(((require(process.argv[1]).engines || {}).node) || "").match(/\d+/)?.[0] ?? ""' \
+    "${MCP_DIR}/package.json" 2>/dev/null || true)"
+  echo "${major:-${FALLBACK_MIN_NODE_MAJOR}}"
+}
+
 check_node() {
   local min_major node_major
   command -v node >/dev/null 2>&1 \
     || die "Node.js not found. Install Node.js ${FALLBACK_MIN_NODE_MAJOR} or newer, or rerun with --no-mcp."
   command -v npm >/dev/null 2>&1 || die "npm not found. Install npm (it ships with Node.js), or rerun with --no-mcp."
-  min_major="$(node -p 'String(((require(process.argv[1]).engines || {}).node) || "").match(/\d+/)?.[0] ?? ""' \
-    "${MCP_DIR}/package.json" 2>/dev/null || true)"
-  min_major="${min_major:-${FALLBACK_MIN_NODE_MAJOR}}"
+  min_major="$(min_node_major)"
   node_major="$(node -p 'process.versions.node.split(".")[0]')"
   if (( node_major < min_major )); then
     die "Node.js ${node_major} is too old; did-mcp needs Node.js ${min_major} or newer. With nvm, run 'nvm install ${min_major} && nvm use ${min_major}' in your shell, then rerun."
@@ -204,9 +216,87 @@ print_manual_mcp_steps() {
   print_command claude mcp add "${MCP_NAME}" --scope user -e 'R_PATH=/path/to/Rscript' -- node "${MCP_ENTRY}"
 }
 
+# ## Check
+CHECK_STATUS=0
+report() { printf '%-10s %s\n' "[$1]" "$2"; }
+missing() { report MISSING "$1"; [[ -z "${2:-}" ]] || echo "           fix: $2"; CHECK_STATUS=1; }
+
+check_node_version() {
+  local min_major node_major
+  if ! command -v node >/dev/null 2>&1; then
+    missing "Node.js (did-mcp needs ${FALLBACK_MIN_NODE_MAJOR} or newer)" "install Node.js from https://nodejs.org"
+    return 0
+  fi
+  min_major="$(min_node_major)"
+  node_major="$(node -p 'process.versions.node.split(".")[0]')"
+  if (( node_major >= min_major )); then
+    report OK "Node.js $(node --version)"
+  else
+    missing "Node.js $(node --version) is too old; did-mcp needs ${min_major} or newer" "nvm install ${min_major}"
+  fi
+}
+
+# R packages, from the installer's dry run: "Required: 12 / 13 available".
+check_r_packages() {
+  local plan summary last available total reason
+  if ! plan="$("${R_BIN}" "${MCP_DIR}/r/install_packages.R" --dry-run --required-only 2>&1)"; then
+    reason="$(grep -m1 '^Error' <<<"${plan}" || true)"
+    missing "R packages: the installer could not run (${reason:-${plan##*$'\n'}})" \
+      "$(printf '%q ' "${R_BIN}" "${MCP_DIR}/r/install_packages.R" --required-only)"
+    return 0
+  fi
+  summary="$(sed -n 's/^Required: \([0-9]*\) \/ \([0-9]*\) available$/\1 \2/p' <<<"${plan}" | head -n 1)"
+  if [[ -z "${summary}" ]]; then
+    last="${plan##*$'\n'}"
+    missing "R packages: the installer's dry run printed no summary (${last:-no output})" \
+      "$(printf '%q ' "${R_BIN}" "${MCP_DIR}/r/install_packages.R" --dry-run --required-only)"
+    return 0
+  fi
+  read -r available total <<<"${summary}" || true
+  if [[ -n "${total:-}" && "${available}" == "${total}" ]]; then
+    report OK "R packages: all ${total} required packages are installed"
+  else
+    missing "R packages: ${available:-?} of ${total:-?} required packages are installed; missing: $(
+      sed -n 's/^\[PLAN\] *\([^ ]*\).*/\1/p' <<<"${plan}" | paste -sd ' ' -)" \
+      "$(printf '%q ' "${R_BIN}" "${MCP_DIR}/r/install_packages.R" --required-only)"
+  fi
+}
+
+check_setup() {
+  echo "Checking the DID setup (nothing is written) ..."
+  check_node_version
+  R_BIN="$(command -v "${R_PATH_ARG:-${R_PATH:-Rscript}}" 2>/dev/null || true)"
+  if [[ -n "${R_BIN}" ]]; then
+    report OK "Rscript: ${R_BIN}"
+    check_r_packages
+  else
+    missing "Rscript (R 4.x)" "install R from https://cran.r-project.org, or pass --r-path"
+  fi
+  if [[ -f "${MCP_ENTRY}" ]]; then report OK "did-mcp build: ${MCP_ENTRY}"
+  else missing "did-mcp build: ${MCP_ENTRY}" "./install.sh --yes"; fi
+  if [[ -e "${SKILL_TARGET}" ]]; then report OK "skill: ${SKILL_TARGET}"
+  else missing "skill: ${SKILL_TARGET}" "./install.sh"; fi
+  if [[ -e "${WORKFLOW_TARGET}" ]]; then report OK "workflow: ${WORKFLOW_TARGET}"
+  else missing "workflow: ${WORKFLOW_TARGET}" "./install.sh"; fi
+  if ! command -v claude >/dev/null 2>&1; then
+    report WARN "the claude CLI is not on PATH, so the did-mcp registration was not checked"
+  elif claude mcp get "${MCP_NAME}" >/dev/null 2>&1; then
+    report OK "did-mcp is registered with Claude Code"
+  else
+    missing "did-mcp is not registered with Claude Code" "./install.sh --yes"
+  fi
+  if [[ "${CHECK_STATUS}" -eq 0 ]]; then
+    echo "Ready. Start a new Claude Code session; did_ping reports the same R package check."
+  else
+    echo "Fix the items marked MISSING, then rerun ./install.sh --check."
+  fi
+  exit "${CHECK_STATUS}"
+}
+
 # ## Main
 main() {
   parse_args "$@"
+  [[ "${CHECK_ONLY}" -eq 0 ]] || check_setup
   [[ -d "${SKILL_SOURCE}" ]] || die "${SKILL_SOURCE} does not exist; run this script from a full checkout."
 
   link_into "${SKILL_SOURCE}" "${SKILL_TARGET}" "skill"

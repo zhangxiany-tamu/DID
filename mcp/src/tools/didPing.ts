@@ -13,7 +13,7 @@ import { READ_ONLY, defineTool } from "./registry.js";
 export const didPingTool = defineTool({
   name: "did_ping",
   description:
-    "Smoke test for the DID MCP server. Round-trips a message through the R bridge and returns R version, jsonlite version, worker package provenance, and an echo of the input. Use this to verify the server and R bridge are wired correctly.",
+    "Setup check and smoke test for the DID MCP server. Round-trips a message through the R bridge and returns the R version, jsonlite version, worker package provenance, an echo of the input, and `setup`: whether every required R package is installed (ready), the missing required and optional packages, and install_command, the exact Rscript command that installs them with this server's own copy of install_packages.R. Call it first, and show the user install_command when ready is false.",
   inputSchema: z.strictObject({
     echo: z.string().optional().describe("Optional string echoed back verbatim by the R bridge."),
   }),
@@ -25,10 +25,12 @@ export const didPingTool = defineTool({
       { timeoutMs: ctx.timeoutMs, createdBy: ctx.toolName },
     );
     if (response.error) return rErrorResult(response.error);
+    const bridge = response.result as Record<string, unknown> | undefined;
     return successResult({
       pong: true,
       activeWorkerId: response.workerId,
-      bridge: response.result,
+      setup: bridge?.setup,
+      bridge,
     });
   },
 });

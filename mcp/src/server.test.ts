@@ -87,10 +87,10 @@ describe.skipIf(SKIP_R_TESTS)("did-mcp server over stdio", () => {
     if (server.proc.exitCode === null) server.proc.kill("SIGKILL");
   });
 
-  it("lists the 16 tools with strict schemas", async () => {
+  it("lists the 17 tools with strict schemas", async () => {
     const response = await server.request("tools/list");
     const tools = response.result?.tools as { name: string; inputSchema: { additionalProperties?: boolean } }[];
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(17);
     expect(tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
   });
 

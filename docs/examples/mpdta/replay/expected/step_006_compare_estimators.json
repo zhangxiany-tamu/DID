@@ -1,0 +1,1117 @@
+{
+  "panel": "panel_1",
+  "estimators": [
+    "cs",
+    "sa",
+    "bjs",
+    "did2s",
+    "staggered"
+  ],
+  "envelopes": {
+    "cs": {
+      "handle": "estimate_1",
+      "overall": {
+        "att": -0.0397636256230435,
+        "se": 0.0170842023244355,
+        "ci_lower": -0.0732480468835326,
+        "ci_upper": -0.00627920436255444,
+        "pvalue": 0.0199382186872417
+      },
+      "event_study": [
+        {
+          "event_time": -4,
+          "estimate": 0.00330635669251231,
+          "se": 0.0401363343400656,
+          "ci_lower": -0.091721986299838,
+          "ci_upper": 0.0983346996848627,
+          "is_reference": false
+        },
+        {
+          "event_time": -3,
+          "estimate": 0.0269565876588681,
+          "se": 0.0288037098888402,
+          "ci_lower": -0.04124019383038,
+          "ci_upper": 0.0951533691481162,
+          "is_reference": false
+        },
+        {
+          "event_time": -2,
+          "estimate": 0.0242689034145073,
+          "se": 0.0224917716735977,
+          "ci_lower": -0.0289834881715045,
+          "ci_upper": 0.0775212950005191,
+          "is_reference": false
+        },
+        {
+          "event_time": -1,
+          "estimate": 0,
+          "se": "NA",
+          "ci_lower": "NA",
+          "ci_upper": "NA",
+          "is_reference": true
+        },
+        {
+          "event_time": 0,
+          "estimate": -0.0189221990834248,
+          "se": 0.00989045667153469,
+          "ci_lower": -0.0423392281765715,
+          "ci_upper": 0.00449483000972184,
+          "is_reference": false
+        },
+        {
+          "event_time": 1,
+          "estimate": -0.0535893473848311,
+          "se": 0.0222421369443287,
+          "ci_lower": -0.10625069409677,
+          "ci_upper": -0.000928000672892164,
+          "is_reference": false
+        },
+        {
+          "event_time": 2,
+          "estimate": -0.136274346328677,
+          "se": 0.0205467184099869,
+          "ci_lower": -0.184921554314544,
+          "ci_upper": -0.0876271383428094,
+          "is_reference": false
+        },
+        {
+          "event_time": 3,
+          "estimate": -0.100811363085404,
+          "se": 0.0220605625756812,
+          "ci_lower": -0.1530428072747,
+          "ci_upper": -0.0485799188961088,
+          "is_reference": false
+        }
+      ],
+      "metadata": {
+        "estimator": "cs",
+        "n_obs": 2500,
+        "n_units": 500,
+        "n_cohorts": 3,
+        "control_group": "notyettreated",
+        "cohort_sizes": {
+          "2004": 20,
+          "2006": 40,
+          "2007": 131
+        },
+        "small_cohorts": [],
+        "dropped_cohorts": [],
+        "clustering_applied": true,
+        "base_period": "universal",
+        "reference_period": -1,
+        "seed_used": 20231,
+        "ci_type": "uniform",
+        "vcov_source": "influence_function_clustered",
+        "covariate_treatment": {
+          "method": "none",
+          "time_varying": [],
+          "time_invariant_x_time": [],
+          "note": "NA"
+        },
+        "reliability_notes": [
+          "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable."
+        ],
+        "warnings": [],
+        "packages": [
+          {
+            "name": "did",
+            "installed": true,
+            "version": "2.5.1",
+            "installedVersion": "2.5.1",
+            "loadedVersion": "2.5.1",
+            "remoteSha": null,
+            "library": "rlib-new",
+            "path": "did"
+          }
+        ],
+        "clusters": {
+          "var": "state",
+          "unit_level": false,
+          "n_clusters": 29,
+          "n_treated_clusters": 13,
+          "n_never_treated_clusters": 16,
+          "treated_clusters_by_cohort": [
+            {
+              "cohort": 2004,
+              "n_clusters": 1
+            },
+            {
+              "cohort": 2006,
+              "n_clusters": 3
+            },
+            {
+              "cohort": 2007,
+              "n_clusters": 9
+            }
+          ],
+          "applied": true,
+          "few_threshold": 10
+        },
+        "event_composition": [
+          {
+            "event_time": -4,
+            "cohorts": [
+              2007
+            ],
+            "n_treated_units": 131,
+            "n_treated_clusters": 9
+          },
+          {
+            "event_time": -3,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": -2,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": 0,
+            "cohorts": [
+              2004,
+              2006,
+              2007
+            ],
+            "n_treated_units": 191,
+            "n_treated_clusters": 13
+          },
+          {
+            "event_time": 1,
+            "cohorts": [
+              2004,
+              2006
+            ],
+            "n_treated_units": 60,
+            "n_treated_clusters": 4
+          },
+          {
+            "event_time": 2,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          },
+          {
+            "event_time": 3,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          }
+        ],
+        "observed_post_event_times": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "n_always_treated_dropped": 0
+      },
+      "ci_type": "uniform"
+    },
+    "sa": {
+      "handle": "estimate_2",
+      "overall": {
+        "att": -0.0399512751551735,
+        "se": 0.0102453052829131,
+        "ci_lower": -0.060031704520301,
+        "ci_upper": -0.019870845790046,
+        "pvalue": 0.0000964029146630629
+      },
+      "event_study": [
+        {
+          "event_time": -4,
+          "estimate": 0.00330635669251201,
+          "se": 0.039806223043419,
+          "ci_lower": -0.0747124068331576,
+          "ci_upper": 0.0813251202181816
+        },
+        {
+          "event_time": -3,
+          "estimate": 0.0250218295975559,
+          "se": 0.0287549658027545,
+          "ci_lower": -0.0313368677525237,
+          "ci_upper": 0.0813805269476355
+        },
+        {
+          "event_time": -2,
+          "estimate": 0.0244587449711704,
+          "se": 0.0220514113076077,
+          "ci_lower": -0.01876122700002,
+          "ci_upper": 0.0676787169423607
+        },
+        {
+          "event_time": 0,
+          "estimate": -0.0199318167892585,
+          "se": 0.00997144530016228,
+          "ci_lower": -0.0394754904513878,
+          "ci_upper": -0.000388143127129294
+        },
+        {
+          "event_time": 1,
+          "estimate": -0.0509573670651893,
+          "se": 0.0194059232679115,
+          "ci_lower": -0.0889922777570437,
+          "ci_upper": -0.012922456373335
+        },
+        {
+          "event_time": 2,
+          "estimate": -0.137258738889393,
+          "se": 0.0236885551284064,
+          "ci_lower": -0.183687453786861,
+          "ci_upper": -0.0908300239919251
+        },
+        {
+          "event_time": 3,
+          "estimate": -0.100811363085394,
+          "se": 0.0212341057536328,
+          "ci_lower": -0.142429445606429,
+          "ci_upper": -0.0591932805643591
+        }
+      ],
+      "metadata": {
+        "estimator": "sa",
+        "n_obs": 2500,
+        "n_units": 500,
+        "n_cohorts": 3,
+        "control_group": "nevertreated",
+        "control_cutoff_period": "NA",
+        "covariate_treatment": {
+          "method": "none",
+          "time_varying": [],
+          "time_invariant_x_time": [],
+          "note": "NA"
+        },
+        "cohort_sizes": {
+          "2004": 20,
+          "2006": 40,
+          "2007": 131
+        },
+        "small_cohorts": [],
+        "reliability_notes": [
+          "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable."
+        ],
+        "vcov_psd": true,
+        "warnings": [],
+        "packages": [
+          {
+            "name": "fixest",
+            "installed": true,
+            "version": "0.14.2",
+            "installedVersion": "0.14.2",
+            "loadedVersion": "0.14.2",
+            "remoteSha": null,
+            "library": "rlib-new",
+            "path": "fixest"
+          }
+        ],
+        "clusters": {
+          "var": "state",
+          "unit_level": false,
+          "n_clusters": 29,
+          "n_treated_clusters": 13,
+          "n_never_treated_clusters": 16,
+          "treated_clusters_by_cohort": [
+            {
+              "cohort": 2004,
+              "n_clusters": 1
+            },
+            {
+              "cohort": 2006,
+              "n_clusters": 3
+            },
+            {
+              "cohort": 2007,
+              "n_clusters": 9
+            }
+          ],
+          "applied": true,
+          "few_threshold": 10
+        },
+        "event_composition": [
+          {
+            "event_time": -4,
+            "cohorts": [
+              2007
+            ],
+            "n_treated_units": 131,
+            "n_treated_clusters": 9
+          },
+          {
+            "event_time": -3,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": -2,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": 0,
+            "cohorts": [
+              2004,
+              2006,
+              2007
+            ],
+            "n_treated_units": 191,
+            "n_treated_clusters": 13
+          },
+          {
+            "event_time": 1,
+            "cohorts": [
+              2004,
+              2006
+            ],
+            "n_treated_units": 60,
+            "n_treated_clusters": 4
+          },
+          {
+            "event_time": 2,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          },
+          {
+            "event_time": 3,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          }
+        ],
+        "observed_post_event_times": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "seed_used": 20231,
+        "n_always_treated_dropped": 0
+      }
+    },
+    "bjs": {
+      "handle": "estimate_3",
+      "overall": {
+        "att": -0.0477099151094741,
+        "se": 0.0186616824479303,
+        "ci_lower": -0.0842861405983407,
+        "ci_upper": -0.0111336896206074,
+        "pvalue": 0.0105709513112529
+      },
+      "event_study": [
+        {
+          "event_time": -4,
+          "estimate": -0.0013953502064718,
+          "se": 0.0372746152794993,
+          "ci_lower": -0.0744522536918768,
+          "ci_upper": 0.0716615532789332
+        },
+        {
+          "event_time": -3,
+          "estimate": 0.0238410004044759,
+          "se": 0.0294278252796139,
+          "ci_lower": -0.0338364772869046,
+          "ci_upper": 0.0815184780958564
+        },
+        {
+          "event_time": -2,
+          "estimate": 0.0216822748087751,
+          "se": 0.0213910393156468,
+          "ci_lower": -0.020243391841773,
+          "ci_upper": 0.0636079414593231
+        },
+        {
+          "event_time": 0,
+          "estimate": -0.031066923951815,
+          "se": 0.0210421174714242,
+          "ci_lower": -0.0723087163542675,
+          "ci_upper": 0.0101748684506374
+        },
+        {
+          "event_time": 1,
+          "estimate": -0.0522348535893766,
+          "se": 0.0319644874868864,
+          "ci_lower": -0.114884097847955,
+          "ci_upper": 0.0104143906692019
+        },
+        {
+          "event_time": 2,
+          "estimate": -0.13607811352486,
+          "se": 0.0186212823677343,
+          "ci_lower": -0.17257515631157,
+          "ci_upper": -0.0995810707381496
+        },
+        {
+          "event_time": 3,
+          "estimate": -0.104707466810024,
+          "se": 0.0183916443817885,
+          "ci_lower": -0.140754427414798,
+          "ci_upper": -0.0686605062052504
+        }
+      ],
+      "metadata": {
+        "estimator": "bjs",
+        "n_obs": 2500,
+        "n_units": 500,
+        "n_cohorts": 3,
+        "control_group": "notyettreated",
+        "covariate_treatment": {
+          "method": "none",
+          "time_varying": [],
+          "time_invariant_x_time": [],
+          "note": "NA"
+        },
+        "overall_source": "didimputation_static_att",
+        "cohort_sizes": {
+          "2004": 20,
+          "2006": 40,
+          "2007": 131
+        },
+        "small_cohorts": [],
+        "reliability_notes": [
+          "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable."
+        ],
+        "warnings": [],
+        "packages": [
+          {
+            "name": "didimputation",
+            "installed": true,
+            "version": "0.5.1",
+            "installedVersion": "0.5.1",
+            "loadedVersion": "0.5.1",
+            "remoteSha": null,
+            "library": "rlib-new",
+            "path": "didimputation"
+          }
+        ],
+        "clusters": {
+          "var": "state",
+          "unit_level": false,
+          "n_clusters": 29,
+          "n_treated_clusters": 13,
+          "n_never_treated_clusters": 16,
+          "treated_clusters_by_cohort": [
+            {
+              "cohort": 2004,
+              "n_clusters": 1
+            },
+            {
+              "cohort": 2006,
+              "n_clusters": 3
+            },
+            {
+              "cohort": 2007,
+              "n_clusters": 9
+            }
+          ],
+          "applied": true,
+          "few_threshold": 10
+        },
+        "event_composition": [
+          {
+            "event_time": -4,
+            "cohorts": [
+              2007
+            ],
+            "n_treated_units": 131,
+            "n_treated_clusters": 9
+          },
+          {
+            "event_time": -3,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": -2,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": 0,
+            "cohorts": [
+              2004,
+              2006,
+              2007
+            ],
+            "n_treated_units": 191,
+            "n_treated_clusters": 13
+          },
+          {
+            "event_time": 1,
+            "cohorts": [
+              2004,
+              2006
+            ],
+            "n_treated_units": 60,
+            "n_treated_clusters": 4
+          },
+          {
+            "event_time": 2,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          },
+          {
+            "event_time": 3,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          }
+        ],
+        "observed_post_event_times": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "seed_used": 20231,
+        "n_always_treated_dropped": 0
+      }
+    },
+    "did2s": {
+      "handle": "estimate_4",
+      "overall": {
+        "att": -0.047709915109474,
+        "se": 0.0217104191136205,
+        "ci_lower": -0.0902615546614402,
+        "ci_upper": -0.00515827555750787,
+        "pvalue": 0.0279805864685718
+      },
+      "event_study": [
+        {
+          "event_time": -4,
+          "estimate": -0.00984915721830964,
+          "se": 0.0128901568508727,
+          "ci_lower": -0.0351134004010923,
+          "ci_upper": 0.0154150859644731
+        },
+        {
+          "event_time": -3,
+          "estimate": 0.00953578916694857,
+          "se": 0.00844314754613233,
+          "ci_lower": -0.00701247593962852,
+          "ci_upper": 0.0260840542735257
+        },
+        {
+          "event_time": -2,
+          "estimate": 0.00764359009304803,
+          "se": 0.00662103611571611,
+          "ci_lower": -0.00533340223409452,
+          "ci_upper": 0.0206205824201906
+        },
+        {
+          "event_time": 0,
+          "estimate": -0.031066923951815,
+          "se": 0.0218624057653358,
+          "ci_lower": -0.0739164518672741,
+          "ci_upper": 0.011782603963644
+        },
+        {
+          "event_time": 1,
+          "estimate": -0.0522348535893766,
+          "se": 0.0333910457443967,
+          "ci_lower": -0.117680100654524,
+          "ci_upper": 0.0132103934757704
+        },
+        {
+          "event_time": 2,
+          "estimate": -0.13607811352486,
+          "se": 0.0186212823677343,
+          "ci_lower": -0.17257515631157,
+          "ci_upper": -0.0995810707381496
+        },
+        {
+          "event_time": 3,
+          "estimate": -0.104707466810024,
+          "se": 0.0183916443817885,
+          "ci_lower": -0.140754427414798,
+          "ci_upper": -0.0686605062052504
+        }
+      ],
+      "metadata": {
+        "estimator": "did2s",
+        "n_obs": 2500,
+        "n_units": 500,
+        "n_cohorts": 3,
+        "control_group": "notyettreated",
+        "covariate_treatment": {
+          "method": "none",
+          "time_varying": [],
+          "time_invariant_x_time": [],
+          "note": "NA"
+        },
+        "overall_source": "did2s_static_second_stage",
+        "n_event_window_dropped": 0,
+        "cohort_sizes": {
+          "2004": 20,
+          "2006": 40,
+          "2007": 131
+        },
+        "small_cohorts": [],
+        "reliability_notes": [
+          "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable."
+        ],
+        "vcov_psd": true,
+        "warnings": [
+          "did2s pre-period coefficients are not comparable placebo estimates (the first stage uses the same units' pre-treatment observations, so pre-period residuals are mechanically small). Pre-trend power and HonestDiD results built on them should be read with caution; prefer cs or sa for Steps 4-5."
+        ],
+        "packages": [
+          {
+            "name": "did2s",
+            "installed": true,
+            "version": "1.2.1",
+            "installedVersion": "1.2.1",
+            "loadedVersion": "1.2.1",
+            "remoteSha": null,
+            "library": "rlib-new",
+            "path": "did2s"
+          }
+        ],
+        "clusters": {
+          "var": "state",
+          "unit_level": false,
+          "n_clusters": 29,
+          "n_treated_clusters": 13,
+          "n_never_treated_clusters": 16,
+          "treated_clusters_by_cohort": [
+            {
+              "cohort": 2004,
+              "n_clusters": 1
+            },
+            {
+              "cohort": 2006,
+              "n_clusters": 3
+            },
+            {
+              "cohort": 2007,
+              "n_clusters": 9
+            }
+          ],
+          "applied": true,
+          "few_threshold": 10
+        },
+        "event_composition": [
+          {
+            "event_time": -4,
+            "cohorts": [
+              2007
+            ],
+            "n_treated_units": 131,
+            "n_treated_clusters": 9
+          },
+          {
+            "event_time": -3,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": -2,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": 0,
+            "cohorts": [
+              2004,
+              2006,
+              2007
+            ],
+            "n_treated_units": 191,
+            "n_treated_clusters": 13
+          },
+          {
+            "event_time": 1,
+            "cohorts": [
+              2004,
+              2006
+            ],
+            "n_treated_units": 60,
+            "n_treated_clusters": 4
+          },
+          {
+            "event_time": 2,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          },
+          {
+            "event_time": 3,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          }
+        ],
+        "observed_post_event_times": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "seed_used": 20231,
+        "n_always_treated_dropped": 0
+      }
+    },
+    "staggered": {
+      "handle": "estimate_5",
+      "overall": {
+        "att": -0.0470539142103008,
+        "se": 0.011613840108099,
+        "ci_lower": -0.0698166225443816,
+        "ci_upper": -0.0242912058762199,
+        "pvalue": 0.0000508820660456433
+      },
+      "event_study": [
+        {
+          "event_time": -4,
+          "estimate": -0.135580945058101,
+          "se": 0.0528607930787427,
+          "ci_lower": -0.239186195686661,
+          "ci_upper": -0.0319756944295409,
+          "is_reference": false
+        },
+        {
+          "event_time": -3,
+          "estimate": 0.0164020960184862,
+          "se": 0.0368618388837731,
+          "ci_lower": -0.0558457805976272,
+          "ci_upper": 0.0886499726345996,
+          "is_reference": false
+        },
+        {
+          "event_time": -2,
+          "estimate": 0.0119836793884238,
+          "se": 0.0358642692891976,
+          "ci_lower": -0.0583089967502495,
+          "ci_upper": 0.082276355527097,
+          "is_reference": false
+        },
+        {
+          "event_time": -1,
+          "estimate": 0,
+          "se": 0,
+          "ci_lower": "NA",
+          "ci_upper": "NA",
+          "is_reference": true
+        },
+        {
+          "event_time": 0,
+          "estimate": -0.0174883647551455,
+          "se": 0.0120275789826919,
+          "ci_lower": -0.0410619863824326,
+          "ci_upper": 0.0060852568721416,
+          "is_reference": false
+        },
+        {
+          "event_time": 1,
+          "estimate": -0.0705403221784789,
+          "se": 0.0164624879562988,
+          "ci_lower": -0.102806205668749,
+          "ci_upper": -0.0382744386882089,
+          "is_reference": false
+        },
+        {
+          "event_time": 2,
+          "estimate": -0.161464707216995,
+          "se": 0.0311508877065837,
+          "ci_lower": -0.22251932520835,
+          "ci_upper": -0.100410089225639,
+          "is_reference": false
+        },
+        {
+          "event_time": 3,
+          "estimate": -0.113790829310068,
+          "se": 0.0340563448310938,
+          "ci_lower": -0.180540038624088,
+          "ci_upper": -0.0470416199960471,
+          "is_reference": false
+        }
+      ],
+      "metadata": {
+        "estimator": "staggered",
+        "n_obs": 2500,
+        "n_units": 500,
+        "n_cohorts": 3,
+        "control_group": "notyettreated",
+        "covariate_treatment": {
+          "method": "not_supported",
+          "time_varying": [],
+          "time_invariant_x_time": [],
+          "note": "NA"
+        },
+        "cohort_sizes": {
+          "2004": 20,
+          "2006": 40,
+          "2007": 131
+        },
+        "small_cohorts": [],
+        "reliability_notes": [
+          "Some event times rest on fewer than 10 treated clusters of state (e = -4: 9; e = 1: 4; e = 2: 1; e = 3: 1), so their standard errors, and averages that include them, are less reliable.",
+          "staggered cannot cluster: its standard errors treat units as independent, so they ignore the grouping by state."
+        ],
+        "warnings": [
+          "staggered pre-period coefficients are not comparable placebo estimates (staggered uses efficient-weighted contrasts under random timing, not the g-1 baseline 2x2 contrasts). Pre-trend power and HonestDiD results built on them should be read with caution; prefer cs or sa for Steps 4-5."
+        ],
+        "packages": [
+          {
+            "name": "staggered",
+            "installed": true,
+            "version": "1.2.2",
+            "installedVersion": "1.2.2",
+            "loadedVersion": "1.2.2",
+            "remoteSha": null,
+            "library": "site-library",
+            "path": "staggered"
+          }
+        ],
+        "clusters": {
+          "var": "state",
+          "unit_level": false,
+          "n_clusters": 29,
+          "n_treated_clusters": 13,
+          "n_never_treated_clusters": 16,
+          "treated_clusters_by_cohort": [
+            {
+              "cohort": 2004,
+              "n_clusters": 1
+            },
+            {
+              "cohort": 2006,
+              "n_clusters": 3
+            },
+            {
+              "cohort": 2007,
+              "n_clusters": 9
+            }
+          ],
+          "applied": false,
+          "few_threshold": 10
+        },
+        "event_composition": [
+          {
+            "event_time": -4,
+            "cohorts": [
+              2007
+            ],
+            "n_treated_units": 131,
+            "n_treated_clusters": 9
+          },
+          {
+            "event_time": -3,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": -2,
+            "cohorts": [
+              2006,
+              2007
+            ],
+            "n_treated_units": 171,
+            "n_treated_clusters": 12
+          },
+          {
+            "event_time": 0,
+            "cohorts": [
+              2004,
+              2006,
+              2007
+            ],
+            "n_treated_units": 191,
+            "n_treated_clusters": 13
+          },
+          {
+            "event_time": 1,
+            "cohorts": [
+              2004,
+              2006
+            ],
+            "n_treated_units": 60,
+            "n_treated_clusters": 4
+          },
+          {
+            "event_time": 2,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          },
+          {
+            "event_time": 3,
+            "cohorts": [
+              2004
+            ],
+            "n_treated_units": 20,
+            "n_treated_clusters": 1
+          }
+        ],
+        "observed_post_event_times": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "seed_used": 20231,
+        "n_always_treated_dropped": 0
+      }
+    }
+  },
+  "table": [
+    {
+      "event_time": -4,
+      "cs_est": 0.00330635669251231,
+      "cs_se": 0.0401363343400656,
+      "sa_est": 0.00330635669251201,
+      "sa_se": 0.039806223043419,
+      "bjs_est": -0.0013953502064718,
+      "bjs_se": 0.0372746152794993,
+      "did2s_est": -0.00984915721830964,
+      "did2s_se": 0.0128901568508727,
+      "staggered_est": -0.135580945058101,
+      "staggered_se": 0.0528607930787427
+    },
+    {
+      "event_time": -3,
+      "cs_est": 0.0269565876588681,
+      "cs_se": 0.0288037098888402,
+      "sa_est": 0.0250218295975559,
+      "sa_se": 0.0287549658027545,
+      "bjs_est": 0.0238410004044759,
+      "bjs_se": 0.0294278252796139,
+      "did2s_est": 0.00953578916694857,
+      "did2s_se": 0.00844314754613233,
+      "staggered_est": 0.0164020960184862,
+      "staggered_se": 0.0368618388837731
+    },
+    {
+      "event_time": -2,
+      "cs_est": 0.0242689034145073,
+      "cs_se": 0.0224917716735977,
+      "sa_est": 0.0244587449711704,
+      "sa_se": 0.0220514113076077,
+      "bjs_est": 0.0216822748087751,
+      "bjs_se": 0.0213910393156468,
+      "did2s_est": 0.00764359009304803,
+      "did2s_se": 0.00662103611571611,
+      "staggered_est": 0.0119836793884238,
+      "staggered_se": 0.0358642692891976
+    },
+    {
+      "event_time": -1,
+      "cs_est": 0,
+      "cs_se": "NA",
+      "sa_est": "NA",
+      "sa_se": "NA",
+      "bjs_est": "NA",
+      "bjs_se": "NA",
+      "did2s_est": "NA",
+      "did2s_se": "NA",
+      "staggered_est": 0,
+      "staggered_se": 0
+    },
+    {
+      "event_time": 0,
+      "cs_est": -0.0189221990834248,
+      "cs_se": 0.00989045667153469,
+      "sa_est": -0.0199318167892585,
+      "sa_se": 0.00997144530016228,
+      "bjs_est": -0.031066923951815,
+      "bjs_se": 0.0210421174714242,
+      "did2s_est": -0.031066923951815,
+      "did2s_se": 0.0218624057653358,
+      "staggered_est": -0.0174883647551455,
+      "staggered_se": 0.0120275789826919
+    },
+    {
+      "event_time": 1,
+      "cs_est": -0.0535893473848311,
+      "cs_se": 0.0222421369443287,
+      "sa_est": -0.0509573670651893,
+      "sa_se": 0.0194059232679115,
+      "bjs_est": -0.0522348535893766,
+      "bjs_se": 0.0319644874868864,
+      "did2s_est": -0.0522348535893766,
+      "did2s_se": 0.0333910457443967,
+      "staggered_est": -0.0705403221784789,
+      "staggered_se": 0.0164624879562988
+    },
+    {
+      "event_time": 2,
+      "cs_est": -0.136274346328677,
+      "cs_se": 0.0205467184099869,
+      "sa_est": -0.137258738889393,
+      "sa_se": 0.0236885551284064,
+      "bjs_est": -0.13607811352486,
+      "bjs_se": 0.0186212823677343,
+      "did2s_est": -0.13607811352486,
+      "did2s_se": 0.0186212823677343,
+      "staggered_est": -0.161464707216995,
+      "staggered_se": 0.0311508877065837
+    },
+    {
+      "event_time": 3,
+      "cs_est": -0.100811363085404,
+      "cs_se": 0.0220605625756812,
+      "sa_est": -0.100811363085394,
+      "sa_se": 0.0212341057536328,
+      "bjs_est": -0.104707466810024,
+      "bjs_se": 0.0183916443817885,
+      "did2s_est": -0.104707466810024,
+      "did2s_se": 0.0183916443817885,
+      "staggered_est": -0.113790829310068,
+      "staggered_se": 0.0340563448310938
+    }
+  ],
+  "errors": []
+}

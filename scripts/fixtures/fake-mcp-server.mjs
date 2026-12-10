@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in did-mcp server for offline tests of the shared client and the
-// MCP audits. It lists the 16 tools with the argument names declared in
+// MCP audits. It lists every tool with the argument names declared in
 // mcp/src/tools/*.ts, rejects unknown or missing arguments like the real
 // server, and answers with small payloads shaped like the real tools'.
 //
@@ -129,6 +129,12 @@ const PAYLOADS = {
   },
   did_drdid: () => ({ handle: nextHandle("estimate"), overall: { att: 0.02, se: 0.01 } }),
   did_report: () => ({ path: writeFile("report.md", "# report\n"), preview: "# report" }),
+  did_export_replay: () => {
+    const dir = join(OUT_DIR, "replay");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "analysis.R"), "# replay\n");
+    return { dir, steps: 1, files: ["analysis.R"] };
+  },
 };
 
 // ## Protocol

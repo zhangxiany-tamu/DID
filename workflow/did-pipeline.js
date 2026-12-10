@@ -24,7 +24,7 @@
 //       idVar: "state", timeVar: "year", outcomeVar: "emp",
 //       gvar: "first_treat",           // TIMING var (cohort), NOT a 0/1 indicator
 //       covariates: ["lpop"],          // optional
-//       clusterVar: "state",           // optional; defaults to idVar (set to assignment level!)
+//       clusterVar: "state",           // optional; default: the design profile's assignment level (e.g. state), else idVar
 //       neverTreatedSourceCoding: "0", // how the raw data marks never-treated: 0 | NA | Inf | sentinel
 //       estimators: ["cs","sa","did2s","bjs","staggered"],
 //       audience: "economists",        // economists | statisticians | general | applied (or an array)
@@ -34,6 +34,7 @@
 //       reviewMode: "full",            // full | lite (one combined reviewer, one round by default)
 //       maxStepReviewRounds: 2,        // default 2 (1 in lite mode)
 //       maxReportReviewRounds: 2,      // default 2 (1 in lite mode)
+//       replayIncludeData: false,      // MCP path: copy the data into the replay folder (default: no)
 //     },
 //   })
 //
@@ -45,12 +46,14 @@
 // - [Configuration](#configuration)
 // - [Contracts](#contracts)
 // - [Execution](#execution)
+//   (Step 1 resolves the cluster variable; Step 3 uses it; the report states it; the replay
+//   export runs after the report on the MCP path and before Compile)
 
 // ## Configuration
 export const meta = {
   name: 'did-pipeline',
   description:
-    'Run a complete, reviewed Difference-in-Differences analysis on a panel dataset: inspect installed package provenance against the last-validated environment (offline, report-only), then execute the 5-step Roth et al. procedure (treatment structure, TWFE diagnostics, robust estimation, pre-trends power, HonestDiD sensitivity) where EVERY step is gated by three independent reviewers — statistical, economic, and artifact-QA (one combined reviewer with reviewMode "lite") — looping until no blocking issue remains; audit all artifacts for cross-consistency; and write an audience-tailored report that a correctness reviewer and an audience-fit reviewer sign off on.',
+    'Run a complete, reviewed Difference-in-Differences analysis on a panel dataset: inspect installed package provenance against the last-validated environment (offline, report-only), then execute the 5-step Roth et al. procedure (treatment structure, TWFE diagnostics, robust estimation, pre-trends power, HonestDiD sensitivity for the overall ATT) where EVERY step is gated by three independent reviewers — statistical, economic, and artifact-QA (one combined reviewer with reviewMode "lite") — looping until no blocking issue remains; audit all artifacts for cross-consistency; and write an audience-tailored report that a correctness reviewer and an audience-fit reviewer sign off on.',
   whenToUse:
     'When the user has a panel dataset (state-year, firm-quarter, etc.) with a treatment-timing variable and wants a credible, end-to-end DiD analysis with built-in statistical + economic review at each step, integrity-checked CSV/figure/table outputs, and a written report for a chosen audience.',
   phases: [
@@ -61,10 +64,11 @@ export const meta = {
     { title: 'Step 2 Diagnostics', detail: 'Bacon decomposition + negative weights → severity (STAGGERED only)' },
     { title: 'Step 3 Estimation',  detail: 'Robust estimators in parallel + reviewed synthesis/comparison' },
     { title: 'Step 4 Power',       detail: 'pretrends power analysis on the primary event study' },
-    { title: 'Step 5 Sensitivity', detail: 'HonestDiD relative-magnitudes breakdown for the post-period average' },
+    { title: 'Step 5 Sensitivity', detail: 'HonestDiD relative-magnitudes breakdown for the overall ATT (treated-unit-weighted post-period effects)' },
     { title: 'Artifact Audit',     detail: 'Consolidated integrity gate over every generated CSV/figure/table' },
-    { title: 'Report',             detail: 'Audience-tailored write-up with the 7-label evidence verdict' },
+    { title: 'Report',             detail: 'Audience-tailored write-up with the 7-label evidence verdict and conditional statements' },
     { title: 'Report Review',      detail: 'Correctness + audience-fit reviewers loop until both approve' },
+    { title: 'Replay',             detail: 'MCP path: export an agent-free replay folder (did_export_replay)' },
     { title: 'Compile',            detail: 'Write artifacts, implementation.json, report(s), and review log' },
   ],
 }
@@ -88,7 +92,10 @@ const timeVar    = a.timeVar ?? null
 const outcomeVar = a.outcomeVar ?? null
 const gvar       = a.gvar ?? a.gVar ?? null            // treatment-TIMING (cohort) variable
 const covariates = Array.isArray(a.covariates) ? a.covariates : []
-const clusterVar = a.clusterVar ?? idVar
+// The cluster variable is resolved in Step 1 from the design profile's assignment level (the
+// script body cannot compute it); an explicit clusterVar always wins, idVar is the last resort.
+const userClusterVar = typeof a.clusterVar === 'string' && a.clusterVar.trim() ? a.clusterVar.trim() : null
+const replayIncludeData = a.replayIncludeData === true || a.replayIncludeData === 'true'
 const neverTreatedSourceCoding = String(a.neverTreatedSourceCoding ?? 'unknown')
 const weightsVar = a.weightsVar ?? null
 // Smallest effect that would matter, in outcome units, set before seeing the results. A
@@ -191,7 +198,7 @@ You are an agent inside an automated Difference-in-Differences (DiD) analysis wo
 Dataset:        ${dataPath ?? '(not given — the Configure agent must locate it)'}
 Column mapping: id=${idVar ?? '?'}, time=${timeVar ?? '?'}, outcome=${outcomeVar ?? '?'}, gvar(timing)=${gvar ?? '?'}
 Covariates:     ${covariates.length ? covariates.join(', ') : '(none)'}
-Cluster var:    ${clusterVar ?? '(defaults to id)'}
+Cluster var:    ${userClusterVar ? `${userClusterVar} (given by the user)` : '(not given: Step 1 sets it to the design profile\'s assignment level, falling back to the unit id)'}
 Weights var:    ${weightsVar ?? '(none — run unweighted)'}
 Never-treated raw coding: ${neverTreatedSourceCoding}
 
@@ -223,6 +230,8 @@ Hard rules:
   did2s and staggered pre-period coefficients are not comparable placebo estimates (did2s fits its
   first stage on them; staggered assumes random treatment timing), so Steps 4-5 use cs or sa.
 - Sampling weights: ${weightsVar ? `the weights column is "${weightsVar}" — pass it to estimators that accept weights (e.g. did::att_gt(weightsname="${weightsVar}"), feols(weights=~${weightsVar}), DRDID) and report the weighted estimate; note any estimator that cannot use it.` : 'no weights column was supplied — run unweighted and say so.'}
+- Never print rows of the input dataset (no head(), print(df) or row dumps): everything you print is
+  sent to the model provider. Print column names, counts, ranges and summary tables instead.
 - Cross-stage state lives ONLY in files under the run directory and in the JSON you return. Earlier
   agents' in-memory R/MCP handles do not survive to you; re-derive from the data + saved artifacts.
 - Save every artifact you generate under the run directory: tables/CSVs in <runDir>/tables/, figures in
@@ -316,7 +325,7 @@ const CONFIG_SCHEMA = {
     outcomeVar:    { type: 'string' },
     gvar:          { type: 'string', description: 'Treatment-timing/cohort column (confirmed constant within unit and non-binary).' },
     covariates:    { type: 'array', items: { type: 'string' } },
-    clusterVar:    { type: 'string' },
+    clusterVar:    { type: 'string', description: 'Only the cluster variable the USER supplied; leave empty otherwise (Step 1 detects the assignment level).' },
     neverTreatedSourceCoding: { type: 'string', enum: ['0', 'NA', 'Inf', 'sentinel', 'unknown'] },
     weightsVar:    { type: 'string' },
     gvarValidated: { type: 'boolean', description: 'True if gvar is constant within unit and not a 0/1 indicator.' },
@@ -354,6 +363,20 @@ const ESTIMATE_SCHEMA = {
     eventStudy: EVENT_STUDY,
     neverTreatedRecode: { type: 'string', description: 'How never-treated was coded for this estimator.' },
     metadata:   { type: 'string', description: 'Clustering, covariates, reference period, package version.' },
+    estimand:   { type: 'string', description: 'What the overall ATT averages (overall ATT = the average effect over treated unit-periods) and its weights.' },
+    comparisonGroup: { type: 'string', description: 'The comparison group (never-treated, not-yet-treated, last-treated cohort, imputed counterfactual).' },
+    clusters: {
+      type: 'object',
+      description: 'From the estimate metadata (MCP: clusters) or counted in R.',
+      properties: {
+        var:               { type: 'string' },
+        nClusters:         { type: 'integer' },
+        nTreatedClusters:  { type: 'integer' },
+        applied:           { type: 'boolean', description: 'False when the estimator could not cluster at this variable (e.g. staggered).' },
+      },
+    },
+    eventComposition: { type: 'string', description: 'For thin event times (fewer than 10 treated clusters): event time, cohorts, treated units and treated clusters (MCP: event_composition).' },
+    reliabilityNotes: { type: 'array', items: { type: 'string' }, description: 'The estimate\'s reliability_notes, verbatim.' },
     artifacts:  { type: 'array', items: ARTIFACT },
     error:      { type: 'string', description: 'If ran=false, why.' },
   },
@@ -364,7 +387,9 @@ const ESTIMATION_SUMMARY_SCHEMA = {
   properties: {
     primaryEstimator: { type: 'string', description: 'The estimator carried forward to Steps 4-5: cs by default, sa if cs failed. did2s, bjs and staggered only as a last resort (their pre-period coefficients are not comparable placebo estimates).' },
     cv:               { type: 'number', description: 'Coefficient of variation of overall ATT across estimators that ran.' },
-    agree:            { type: 'boolean', description: 'True if the comparable overall ATTs agree (cv < 0.2 and signs match).' },
+    agree:            { type: 'boolean', description: 'True if the comparable overall ATTs agree (cv < 0.2 and signs match). Agreement is not independent confirmation: the estimators share the data and the parallel-trends assumption.' },
+    clusterVar:       { type: 'string', description: 'The cluster variable the estimators used.' },
+    clusterSummary:   { type: 'string', description: 'n_clusters and n_treated_clusters for that variable, and any estimator that could not cluster.' },
     estimates:        { type: 'array', items: ESTIMATE_SCHEMA },
     comparisonTable:  { type: 'string', description: 'Markdown table of estimator vs overall ATT, SE, CI.' },
     summary:          { type: 'string' },
@@ -375,7 +400,7 @@ const ESTIMATION_SUMMARY_SCHEMA = {
 
 const STRUCTURE_SCHEMA = {
   type: 'object',
-  required: ['route', 'isBalanced', 'summary', 'markdown', 'artifacts'],
+  required: ['route', 'isBalanced', 'clusterVar', 'clusterReason', 'summary', 'markdown', 'artifacts'],
   properties: {
     route:      { type: 'string', enum: ['CANONICAL', 'STAGGERED', 'ADVANCED', 'NO_TREATMENT', 'NO_COMPARISON'], description: 'NO_COMPARISON: every unit is treated at the same date and none stays untreated, so there is no valid comparison group.' },
     isBalanced: { type: 'boolean' },
@@ -384,6 +409,14 @@ const STRUCTURE_SCHEMA = {
     cohorts:    { type: 'string', description: 'Cohort summary (timing dates + sizes).' },
     integrityIssues: { type: 'array', items: { type: 'string' } },
     routeReason: { type: 'string' },
+    clusterVar:  { type: 'string', description: 'The cluster variable for all later steps: the user-given one, else the first assignment level of the design profile, else the unit id.' },
+    clusterReason: { type: 'string', enum: ['user_given', 'assignment_level', 'unit_fallback'], description: 'Why clusterVar was chosen.' },
+    assignmentLevels: {
+      type: 'array',
+      description: 'did_profile_design assignment_levels (finest grouping first), or the R-fallback equivalent.',
+      items: { type: 'object', properties: { var: { type: 'string' }, nGroups: { type: 'integer' }, nTreatedGroups: { type: 'integer' } } },
+    },
+    assignmentNote: { type: 'string', description: 'did_profile_design assignment_note, or the fallback equivalent; empty if no assignment level was found.' },
     ...STEP_BASE_PROPS,
   },
 }
@@ -405,11 +438,17 @@ const POWER_SCHEMA = {
   type: 'object',
   required: ['powerQuality', 'biasRatio', 'summary', 'markdown', 'artifacts'],
   properties: {
-    detectableSlope50: { type: 'number' },
-    detectableSlope80: { type: 'number' },
+    detectableSlope50: { type: 'number', description: 'Detectable linear-trend slope at 50% power, in outcome units per period.' },
+    detectableSlope80: { type: 'number', description: 'Detectable linear-trend slope at 80% power, in outcome units per period.' },
     pretrendsP:        { type: 'number', description: 'Joint pre-trends test p-value.' },
-    biasRatio:         { type: 'number', description: 'Detectable trend relative to the estimated effect (<1 = well powered).' },
-    powerQuality:      { type: 'string', enum: ['excellent', 'good', 'moderate', 'poor'] },
+    target:            { type: 'string', description: 'The target the bias is computed for (default overall_att, the same as Step 5), with its label.' },
+    targetNotes:       { type: 'array', items: { type: 'string' }, description: 'Every entry of did_power_analysis notes, verbatim (a target that leaves out event times an event window cut, or a default that fell back to equal weights).' },
+    targetEstimate:    { type: 'number' },
+    impliedBias50:     { type: 'number', description: 'Bias in the target if the 50%-power linear trend continued after treatment (did_power_analysis implied_bias).' },
+    impliedBias80:     { type: 'number', description: 'Same for the 80%-power slope.' },
+    biasRatio80:       { type: 'number', description: 'bias_ratio of the 80%-power slope: |implied bias| / |target estimate|.' },
+    biasRatio:         { type: 'number', description: 'bias_ratio of the 50%-power slope: |implied bias| / |target estimate|. Below 1 is "powered" in the verdict. Taken from did_power_analysis, not recomputed.' },
+    powerQuality:      { type: 'string', enum: ['excellent', 'good', 'moderate', 'poor'], description: 'Secondary label only; the verdict uses biasRatio.' },
     diagonalCaveat:    { type: 'boolean', description: 'True if computed from a diagonal-sigma fallback (an approximation that ignores correlation between event-time estimates).' },
     ...STEP_BASE_PROPS,
   },
@@ -421,12 +460,37 @@ const SENSITIVITY_SCHEMA = {
     breakdownM:          { type: 'number', description: 'Largest relative-magnitude Mbar whose robust CI excludes zero; 0 when the original CI already includes zero.' },
     breakdownCensored:   { type: 'boolean', description: 'True if every tested Mbar still excludes zero, so the breakdown is at least breakdownM.' },
     significantOriginal: { type: 'boolean', description: 'True if the original (Mbar = 0) CI excludes zero.' },
-    target:              { type: 'string', description: 'The analyzed parameter, e.g. "average of post-period effects e=0..3".' },
+    target:              { type: 'string', description: 'The analyzed parameter (target_label), e.g. "overall ATT (post-period effects e=0..3 weighted by treated units: 191, 60, 20, 20)".' },
+    targetEstimate:      { type: 'number', description: 'target_estimate.' },
+    targetSe:            { type: 'number', description: 'target_se: sqrt(l\'Sigma l) with the weights held fixed.' },
+    notes:               { type: 'array', items: { type: 'string' }, description: 'Every entry of the tool\'s notes, verbatim (thin event times in the target; a target that leaves out event times a window cut; a default that fell back to equal weights; fixed-weight SE note).' },
+    fixedWeightNote:     { type: 'boolean', description: 'True if the note that the estimator\'s own overall-ATT SE exceeds 1.2 times target_se fired (the breakdown may overstate robustness).' },
     robustCIs:           { type: 'string', description: 'Markdown table of M (Mbar) vs robust CI.' },
     diagonalCaveat:      { type: 'boolean' },
     ...STEP_BASE_PROPS,
   },
 }
+
+const REPLAY_SCHEMA = {
+  type: 'object',
+  required: ['exported'],
+  properties: {
+    exported: { type: 'boolean' },
+    dir:      { type: 'string', description: 'Absolute folder of the replay (did_export_replay dir).' },
+    steps:    { type: 'integer', description: 'Number of recorded steps (did_export_replay steps).' },
+    primaryAtt: { type: 'number', description: 'overall.att of the primary estimate in the exported expected/ files, at full precision.' },
+    primarySe:  { type: 'number', description: 'overall.se of the primary estimate in the exported expected/ files, at full precision.' },
+    error:    { type: 'string', description: 'If exported is false, the tool message.' },
+  },
+}
+
+// The replay must reproduce the estimate the report uses: its primary ATT and SE are compared
+// with Step 3's at this relative tolerance, which allows for an agent rounding either number to
+// three significant digits; a different estimate (another estimator, sample or clustering)
+// almost always differs by more.
+const REPLAY_MATCH_REL_TOL = 5e-3
+const finiteOrNull = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null)
+const closeTo = (x, y) => Math.abs(x - y) <= REPLAY_MATCH_REL_TOL * Math.max(Math.abs(x), Math.abs(y), 1e-12)
 
 const AUDIT_SCHEMA = {
   type: 'object',
@@ -442,10 +506,11 @@ const AUDIT_SCHEMA = {
 
 const REPORT_SCHEMA = {
   type: 'object',
-  required: ['markdown', 'verdict'],
+  required: ['markdown', 'verdict', 'conditionalStatements'],
   properties: {
     markdown: { type: 'string', description: 'The full report body for this audience.' },
     verdict:  { type: 'string', enum: ['STRONG EVIDENCE', 'MIXED', 'FRAGILE', 'SUGGESTIVE', 'EVIDENCE OF NULL', 'UNINFORMATIVE', 'INCONCLUSIVE'] },
+    conditionalStatements: { type: 'array', items: { type: 'string' }, description: 'The verdict as short conditional statements: the estimate and its precision; the null margin when relevant; the sensitivity result; the open assumptions (parallel trends, no anticipation, the clustering level). Empty only for a routing report.' },
     verdictBooleans: {
       type: 'object',
       properties: {
@@ -570,7 +635,7 @@ const config = await agent(
   (dataPath
     ? `   A path WAS supplied: "${dataPath}". Use it VERBATIM (quote it when passing to R/Bash — it may contain spaces). Do NOT substitute any other file. If this exact file cannot be read/parsed, set datasetResolved=false with a clear abortReason — do NOT fall back to any other dataset.\n`
     : `   No path was supplied. Search the working tree for a genuine USER panel dataset (CSV/Parquet/DTA), but EXCLUDE these directories entirely: mcp/, test/, tests/, fixtures/, node_modules/, analyses/, .git/, and anything under skill/. A file under any of those (e.g. mcp/test/fixtures/mpdta.csv) is a TEST FIXTURE, not user data — NEVER analyze it. If the only candidates are test fixtures, or nothing plausible is found, set datasetResolved=false with abortReason asking the user to pass an explicit \`data\` path. Never invent or stand in a dataset.\n`) +
-  `2. Read the header + a few rows and confirm/infer the column mapping (id, time, outcome, gvar-timing, covariates, cluster, weights). ` +
+  `2. Read the header and summarize each column with R (type, number of distinct values, range; for candidate timing columns, the distinct values and their counts) without printing data rows, then confirm/infer the column mapping (id, time, outcome, gvar-timing, covariates, weights). Do NOT choose a cluster variable: set clusterVar only to the one the user supplied (${userClusterVar ?? 'none was supplied'}); Step 1 detects the assignment level from the design profile. ` +
   `Validate that gvar is the treatment-TIMING variable: it must be constant within unit and NOT a 0/1 indicator. If the supplied gvar looks like a 0/1 treat dummy, flag it loudly in warnings and pick the real timing column if one exists.\n` +
   `3. Only if a real dataset resolved: mint a run directory under "${outputDirBase}/": choose a short slug from the dataset basename (e.g. ${outputDirBase}/<dataset-slug>), create it plus tables/ and figures/ subfolders with Bash (mkdir -p), and return its path as runDir.\n` +
   `Set datasetResolved=true only when a real user dataset was read. State your inferred mapping and the reasoning in mappingRationale so a wrong guess is catchable. Return JSON.`,
@@ -584,7 +649,7 @@ const runDir = config.runDir
 log(`Run directory: ${runDir}; mapping: id=${config.idVar}, time=${config.timeVar}, y=${config.outcomeVar}, gvar=${config.gvar}.`)
 
 // A compact context string threaded into each step executor.
-const cfgContext =
+let cfgContext =
   `Config: ${brief(config)}\nRun directory: ${runDir} (write tables to ${runDir}/tables, figures to ${runDir}/figures).\nExecution path: ${execPath}.`
 
 const steps = {}            // collected step results
@@ -606,6 +671,10 @@ const step1 = await runReviewedStep({
   execPrompt: (reviews) =>
     `${SHARED}\n\n${cfgContext}\n\nSTEP 1 — assess treatment structure. Follow ${STEP_GUIDE.structure}.\n` +
     `Run the panel integrity checks and design profiling on the dataset; classify the route (did_profile_design reports route NONE both when no unit is ever treated — return NO_TREATMENT — and when has_comparison_group is false — return NO_COMPARISON); determine if the panel is balanced; summarize cohorts; produce a rollout/cohort plot (save to ${runDir}/figures) and a cohort-summary CSV (save to ${runDir}/tables).\n` +
+    `CLUSTER VARIABLE — decide it here and return it as clusterVar with clusterReason. ` +
+    (userClusterVar
+      ? `The user gave clusterVar = "${userClusterVar}": use it, set clusterReason = "user_given", and still report the design's assignment levels.\n`
+      : `The user gave none. MCP: take the FIRST entry of did_profile_design's assignment_levels (finest grouping first: a column constant within unit, coarser than the unit, that nests treatment timing) and return all of them as assignmentLevels plus assignment_note as assignmentNote; clusterReason = "assignment_level". R fallback: apply the same rule yourself — a column that is constant within unit, has 2 <= groups <= units/2, has more groups than distinct treatment timings, has one treatment timing per group, and has no NAs; take the finest such column. If none is found, use the unit id ("${idVar ?? 'the id column'}") and set clusterReason = "unit_fallback". Say in the writeup that clustering by the unit would understate uncertainty if treatment was assigned at the coarser level.\n`) +
     (reviews ? `\nReviewers requested changes — address every open issue, regenerate affected artifacts, and mark them resolved:\n${issueBlock(reviews)}\n` : '') +
     `Return JSON including route, isBalanced, the artifact manifest, and a Markdown writeup.`,
 })
@@ -616,6 +685,23 @@ if (!step1.result) {
 steps.structure = step1.result
 const route = step1.result.route
 log(`Step 1 route: ${route} (balanced=${step1.result.isBalanced}).`)
+
+// Resolve the cluster variable: an explicit arg wins; else the assignment level Step 1 detected; else the unit id.
+// The reason follows the variable actually used: a detected level that is the unit id itself is
+// the unit fallback, whatever reason Step 1 gave.
+const unitVar = config.idVar ?? idVar
+const detectedCluster = typeof step1.result.clusterVar === 'string' && step1.result.clusterVar.trim() ? step1.result.clusterVar.trim() : null
+const assignmentCluster = detectedCluster && detectedCluster !== unitVar ? detectedCluster : null
+const clusterVar = userClusterVar ?? assignmentCluster ?? unitVar
+const clusterReason = userClusterVar ? 'user_given' : assignmentCluster ? 'assignment_level' : 'unit_fallback'
+const clusterReasonText = {
+  user_given: `given by the user (clusterVar = "${clusterVar}")`,
+  assignment_level: `the treatment-assignment level detected in the design profile (${step1.result.assignmentNote || `"${clusterVar}" is constant within unit and nests treatment timing`})`,
+  unit_fallback: `the unit id ("${clusterVar}"): no assignment level coarser than the unit was found, so this may understate uncertainty if treatment was assigned at a coarser level`,
+}[clusterReason]
+const clusterInfo = { var: clusterVar, reason: clusterReason, explanation: clusterReasonText, assignmentLevels: step1.result.assignmentLevels ?? [] }
+log(`Cluster variable: ${clusterVar} — ${clusterReasonText}.`)
+cfgContext += `\nCluster variable (resolved in Step 1): "${clusterVar}" — ${clusterReasonText}. Use it for every estimator (MCP: cluster_var = "${clusterVar}"), and state it, with the reason, in your writeup.`
 
 if (route === 'NO_TREATMENT') {
   log('No treatment variation detected — DiD is not applicable. Stopping after Step 1.')
@@ -641,12 +727,12 @@ if (proceed && route === 'STAGGERED') {
     execSchema: TWFE_SCHEMA,
     criteria: {
       stat: 'are both the Goodman-Bacon decomposition and the TwoWayFEWeights weights computed? Does the forbidden share include both "Later vs Earlier Treated" and "Later vs Always Treated"? Is the severity band (MINIMAL/MILD/MODERATE/SEVERE) set from the forbidden share and the negative-weight measures (sum of negative weights, share of negative cells, sigma_fe/|beta|) as the step-2 guide defines, not from the negative-weight percentage alone (it cannot exceed 50%)?',
-      econ: 'does the diagnosis lead to a sensible recommendation about trusting TWFE for this policy/setting?',
+      econ: 'does the diagnosis lead to a sensible recommendation for this policy/setting, framed as which comparisons TWFE makes (not as a bias estimate or a test of the design, and with no claim that TWFE can be trusted)?',
       qa: 'the Bacon decomposition table parses with finite weights summing sensibly, and any decomposition plot renders',
     },
     execPrompt: (reviews) =>
       `${SHARED}\n\n${cfgContext}\n\nSTEP 2 — diagnose TWFE problems on the staggered design. Follow ${STEP_GUIDE.diagnostics}.\n` +
-      `Run the Goodman-Bacon decomposition and TwoWayFEWeights; report the forbidden-comparison weight % (Later vs Earlier Treated + Later vs Always Treated), the negative-weight %, the sum of negative weights, the share of negative cells, and sigma_fe/|beta| when available; classify severity with the step-2 guide's thresholds and give a recommendation. Save the decomposition table to ${runDir}/tables and any plot to ${runDir}/figures.\n` +
+      `Run the Goodman-Bacon decomposition and TwoWayFEWeights; report the forbidden-comparison weight % (Later vs Earlier Treated + Later vs Always Treated), the negative-weight %, the sum of negative weights, the share of negative cells, and sigma_fe/|beta| when available; classify severity with the step-2 guide's thresholds and give a recommendation. FRAMING: these diagnostics describe which comparisons a two-way fixed-effects regression makes (forbidden comparisons, negative weights). They do not measure its bias and they do not test the design. Say so in the writeup and recommendation; never write that TWFE "can be trusted" or "is unbiased" because the severity is low — low severity only means TWFE makes few problematic comparisons. Save the decomposition table to ${runDir}/tables and any plot to ${runDir}/figures.\n` +
       (reviews ? `\nReviewers requested changes — address every open issue and regenerate affected artifacts:\n${issueBlock(reviews)}\n` : '') +
       `Return JSON with the artifact manifest and a Markdown writeup.`,
   })
@@ -665,8 +751,8 @@ if (proceed) {
     selected.map((est) => () =>
       agent(
         `${SHARED}\n\n${cfgContext}\n\nSTEP 3 — estimate with the "${est}" estimator. Follow ${STEP_GUIDE.estimation} (use that estimator's recipe exactly).\n` +
-        `Apply the correct never-treated recoding for THIS estimator (cs=0; sa/staggered=Inf; bjs=0 — didimputation does not need a balanced panel; did2s builds an explicit 0/1 treat from gvar) and drop always-treated units. Cluster at ${config.clusterVar || config.idVar}. Follow the estimator conventions in the hard rules (cs base_period = "universal"; did2s wrapped in setFixest_estimation(fixef.rm = "none"); a static overall ATT; covariates interacted with time where required; no covariates for staggered).\n` +
-        `Produce: the overall ATT (with SE + 95% CI) and the event-study coefficients. Extract the {betahat, tVec, sigma} triple without the reference period (e = -1, or -1 - anticipation for cs). With the MCP path, did_extract_event_study returns it (cs uses the influence-function covariance; sa and did2s keep their full matched covariance). With the R path: for cs use V = crossprod(IF)/n^2 with IF = aggte(cs, type = "dynamic")$inf.function$dynamic.inf.func.e; when clustering above the unit, combine the IF rows within clusters as the installed did does: did >= 2.5.0 clusters with or without the bootstrap, so use V = crossprod(S)/n^2, S being the matrix of cluster sums; older did clusters only when bstrap = TRUE, so use V = crossprod(M)/G^2 there, M being the matrix of the G cluster means (with bstrap = FALSE it ignores clustervars, so keep the unit-level V); then drop the reference period (sigmaIsDiagonalFallback=false); for sa use HonestDiD:::sunab_beta_vcv() (sigmaIsDiagonalFallback=false); for did2s extract the full vcov(model), match rows and columns to event-study coefficient names, and sort/trim coefficients and both covariance axes together (sigmaIsDiagonalFallback=false); fail explicitly on missing/duplicate names or an invalid covariance; bjs and staggered have no full covariance, so build sigma = diag(se^2) after filtering finite positive SEs (sigmaIsDiagonalFallback=true). Save the event-study coefficients CSV to ${runDir}/tables/event_study_${est}.csv and an event-study plot to ${runDir}/figures/event_study_${est}.png.\n` +
+        `Apply the correct never-treated recoding for THIS estimator (cs=0; sa/staggered=Inf; bjs=0 — didimputation does not need a balanced panel; did2s builds an explicit 0/1 treat from gvar) and drop always-treated units. Cluster at ${clusterVar} (${clusterReasonText}); MCP: pass cluster_var = "${clusterVar}" to did_estimate. Follow the estimator conventions in the hard rules (cs base_period = "universal"; did2s wrapped in setFixest_estimation(fixef.rm = "none"); a static overall ATT; covariates interacted with time where required; no covariates for staggered).\n` +
+        `Produce: the overall ATT (with SE + 95% CI) and the event-study coefficients. Extract the {betahat, tVec, sigma} triple without the reference period (e = -1, or -1 - anticipation for cs). With the MCP path, did_extract_event_study returns it (cs uses the influence-function covariance; sa and did2s keep their full matched covariance). With the R path: for cs use V = crossprod(IF)/n^2 with IF = aggte(cs, type = "dynamic")$inf.function$dynamic.inf.func.e; when clustering above the unit, combine the IF rows within clusters as the installed did does: did >= 2.5.0 clusters with or without the bootstrap, so use V = crossprod(S)/n^2, S being the matrix of cluster sums; older did clusters only when bstrap = TRUE, so use V = crossprod(M)/G^2 there, M being the matrix of the G cluster means (with bstrap = FALSE it ignores clustervars, so keep the unit-level V); then drop the reference period (sigmaIsDiagonalFallback=false); for sa use HonestDiD:::sunab_beta_vcv() (sigmaIsDiagonalFallback=false); for did2s extract the full vcov(model), match rows and columns to event-study coefficient names, and sort/trim coefficients and both covariance axes together (sigmaIsDiagonalFallback=false); fail explicitly on missing/duplicate names or an invalid covariance; bjs and staggered have no full covariance, so build sigma = diag(se^2) after filtering finite positive SEs (sigmaIsDiagonalFallback=true). Also return: the estimand (the overall ATT is the average effect over treated unit-periods) and the comparison group; the cluster variable with n_clusters and n_treated_clusters (MCP: the estimate metadata's clusters; R: count them, and for the thin ones report treated_clusters_by_cohort); the event-time composition for thin event times, i.e. those resting on fewer than 10 treated clusters (MCP: event_composition: cohorts, n_treated_units, n_treated_clusters per event time); and the reliability notes verbatim (MCP: reliability_notes, which flag fewer than 10 treated clusters overall or at some event times and an estimator, e.g. staggered, that cannot cluster). Save the event-study coefficients CSV to ${runDir}/tables/event_study_${est}.csv and an event-study plot to ${runDir}/figures/event_study_${est}.png.\n` +
         `Return JSON for this single estimator (set ran=false + error if it cannot run). Do NOT fabricate numbers.`,
         { label: `estimate:${est}`, phase: 'Step 3 Estimation', schema: ESTIMATE_SCHEMA },
       ),
@@ -680,13 +766,13 @@ if (proceed) {
     runDir,
     execSchema: ESTIMATION_SUMMARY_SCHEMA,
     criteria: {
-      stat: 'is each estimator\'s never-treated recoding correct, with always-treated units dropped? Are the overall ATTs comparable static aggregations (not unweighted averages of event-time effects)? Did did2s keep every cohort? Are the {betahat,tVec,sigma} triples valid (right length, finite, reference period excluded, sigmaIsDiagonalFallback set honestly)? Is the primary estimator cs (or sa if cs failed), not did2s/bjs/staggered whose pre-period coefficients are not comparable placebo estimates? Were always-treated units dropped, and for sa without never-treated units was the last-treated cohort used as the control with later periods dropped?',
-      econ: 'do the estimators broadly agree, and is the headline ATT economically plausible in sign and magnitude for this policy? Are disagreements between estimators explained rather than hidden?',
+      stat: 'is each estimator\'s never-treated recoding correct, with always-treated units dropped? Are the overall ATTs comparable static aggregations (not unweighted averages of event-time effects)? Did did2s keep every cohort? Is the cluster variable the resolved one and are n_clusters / n_treated_clusters reported? Are the {betahat,tVec,sigma} triples valid (right length, finite, reference period excluded, sigmaIsDiagonalFallback set honestly)? Is the primary estimator cs (or sa if cs failed), not did2s/bjs/staggered whose pre-period coefficients are not comparable placebo estimates? Were always-treated units dropped, and for sa without never-treated units was the last-treated cohort used as the control with later periods dropped?',
+      econ: 'do the estimators broadly agree, and is the headline ATT economically plausible in sign and magnitude for this policy? Are disagreements between estimators explained rather than hidden, and is agreement described as robustness to comparison-group/imputation choices (shared data and parallel-trends assumption) rather than independent confirmation? Are the estimand, comparison group, cluster variable with cluster counts, thin event times and reliability notes reported?',
       qa: 'each event_study_<est>.csv parses with finite coefficients/SEs and matches the returned triple, and each event-study figure renders',
     },
     execPrompt: (reviews) =>
       `${SHARED}\n\n${cfgContext}\n\nSTEP 3 SYNTHESIS — you are the estimation lead. The per-estimator runs returned:\n${brief(estimateResults)}\n\n` +
-      `Assemble the comparison: a Markdown table of estimator vs overall ATT/SE/CI (each a comparable static aggregation); compute the coefficient of variation across estimators that ran; set agree=true if cv<0.2 and signs match; choose the primary estimator for Steps 4-5: cs by default, sa if cs failed (both carry a full covariance and valid pre-period estimates). did2s pre-period coefficients come from units used in its first stage and staggered's assume random treatment timing, so neither is a comparable placebo test; use did2s, bjs or staggered only if cs and sa both failed, and say so. Carry forward the primary estimator's event-study triple. Save a comparison table CSV to ${runDir}/tables/estimator_comparison.csv.\n` +
+      `Assemble the comparison: a Markdown table of estimator vs overall ATT/SE/CI (each a comparable static aggregation); compute the coefficient of variation across estimators that ran; set agree=true if cv<0.2 and signs match; choose the primary estimator for Steps 4-5: cs by default, sa if cs failed (both carry a full covariance and valid pre-period estimates). did2s pre-period coefficients come from units used in its first stage and staggered's assume random treatment timing, so neither is a comparable placebo test; use did2s, bjs or staggered only if cs and sa both failed, and say so. Carry forward the primary estimator's event-study triple. In the comparison table and writeup give, per estimator, the estimand (overall ATT = average effect over treated unit-periods), the comparison group, the cluster variable with n_clusters / n_treated_clusters, the event-time composition for thin event times and the reliability notes. AGREEMENT WORDING: estimators that agree share the same data and the same parallel-trends assumption, so agreement shows the answer does not hinge on the choice of comparison group or imputation; it is NOT independent confirmation of the assumption. Return clusterVar and clusterSummary. Save a comparison table CSV to ${runDir}/tables/estimator_comparison.csv.\n` +
       `If a reviewer flags a specific estimator as miscoded, RE-RUN that one estimator's recipe via Rscript, fix it, and update the synthesis (regenerate its CSV/figure too).\n` +
       (reviews ? `\nOpen review issues to resolve:\n${issueBlock(reviews)}\n` : '') +
       `Return JSON: include the full per-estimator estimates array, the comparison, the artifact manifest, and a Markdown writeup.`,
@@ -702,13 +788,13 @@ if (proceed) {
     runDir,
     execSchema: POWER_SCHEMA,
     criteria: {
-      stat: 'is slope_for_power applied to the PRIMARY estimator\'s event-study triple at 50% and 80% power with referencePeriod set to the omitted reference period of the event study (-1, or -1 - anticipation) and passed explicitly (the hypothesized trend is slope x (t - referencePeriod))? Is the bias ratio computed as the step-4 guide defines it? Is the diagonal-sigma caveat surfaced when the primary triple lacks a full VCOV? Is the non-significant-pretest-vs-underpowered distinction made?',
-      econ: 'is the detectable trend interpreted in economically meaningful terms (could a plausible pre-trend masquerade as the effect)?',
+      stat: 'is slope_for_power applied to the PRIMARY estimator\'s event-study triple at 50% and 80% power with referencePeriod set to the omitted reference period of the event study (-1, or -1 - anticipation) and passed explicitly (the hypothesized trend is slope x (t - referencePeriod))? Are implied_bias and bias_ratio taken from did_power_analysis (target defaulting to the Step 5 target), not recomputed by the agent, and is biasRatio the bias_ratio of the 50%-power slope? Is the diagonal-sigma caveat surfaced when the primary triple lacks a full VCOV? Is the non-significant-pretest-vs-underpowered distinction made?',
+      econ: 'is the detectable slope stated in outcome units per period and the implied bias for the target interpreted in economically meaningful terms (could a plausible pre-trend masquerade as the effect)?',
       qa: 'the power/detectable-trend plot renders and any power table parses',
     },
     execPrompt: (reviews) =>
       `${SHARED}\n\n${cfgContext}\n\nSTEP 4 — pre-trends power analysis. Follow ${STEP_GUIDE.power}.\n` +
-      `Read the primary estimator's event-study from ${runDir}/tables (primary = ${steps.estimation.primaryEstimator}) or reconstruct its {betahat,tVec,sigma} triple. Use pretrends::slope_for_power with referencePeriod = the event study's omitted reference period (-1 without anticipation; MCP: did_power_analysis with target_powers [0.5, 0.8], which reads it from the event-study handle) to get detectable linear-trend slopes at 50% and 80% power; report the joint pre-trends test p-value and the bias ratio; classify power quality. Surface the diagonal-sigma caveat if applicable (an approximation that ignores correlation between event-time estimates). Save a power plot to ${runDir}/figures and a power table to ${runDir}/tables.\n` +
+      `Read the primary estimator's event-study from ${runDir}/tables (primary = ${steps.estimation.primaryEstimator}) or reconstruct its {betahat,tVec,sigma} triple. Use pretrends::slope_for_power with referencePeriod = the event study's omitted reference period (-1 without anticipation; MCP: did_power_analysis with target_powers [0.5, 0.8], which reads it from the event-study handle) to get detectable linear-trend slopes at 50% and 80% power; report the joint pre-trends test p-value; classify power quality as a secondary label. BIAS: do not recompute a bias ratio. MCP: did_power_analysis returns target {target, target_label, l_vec, estimate}, notes (return every entry verbatim as targetNotes: they say when the target leaves out event times an event window cut, so it is not the overall ATT, or fell back to equal weights) and, per detectable_slopes entry, slope (outcome units per period), implied_bias (the bias that linear trend would cause in the target if it continued after treatment = slope x sum of l_e (e - ref)) and bias_ratio (|implied_bias| / |target estimate|); leave target unset so it defaults to overall_att, the same target as Step 5 (unless the user asked for another). Report the detectable slope in outcome units per period, the implied bias for the target, and the ratio; set biasRatio to the bias_ratio of the 50%-power slope (the verdict's "powered (bias ratio < 1)") and also return the 80% values. R fallback: the same definitions with l weights proportional to the treated units observed at each post event time e >= 0 (anticipation periods weight 0), normalised to sum to 1: implied_bias = slope x sum(l_e x (e - ref)), bias_ratio = |implied_bias| / |sum(l_e x beta_e)|. Surface the diagonal-sigma caveat if applicable (an approximation that ignores correlation between event-time estimates). Save a power plot to ${runDir}/figures and a power table to ${runDir}/tables.\n` +
       (reviews ? `\nOpen review issues to resolve:\n${issueBlock(reviews)}\n` : '') +
       `Return JSON with the artifact manifest and a Markdown writeup.`,
   })
@@ -723,13 +809,13 @@ if (proceed) {
     runDir,
     execSchema: SENSITIVITY_SCHEMA,
     criteria: {
-      stat: 'is HonestDiD relative-magnitudes run on the primary triple with the event window sliced to about [-5,5] (reference period t=-1 excluded), the target stated (default: the average of the post-period effects via l_vec), and an Mbar grid from 0 to 2? Is the breakdown correct — the largest Mbar whose robust CI excludes zero, 0 when the original CI already includes zero, and reported as "at least" when every tested value excludes zero? Is the diagonal-sigma caveat carried?',
-      econ: 'is the breakdown M interpreted in plain terms — how large a violation of parallel trends would overturn the result, and is that plausible here?',
+      stat: 'is HonestDiD relative-magnitudes run on the primary triple with the event window sliced to about [-5,5] (reference period t=-1 excluded), the target stated (default: the overall ATT, i.e. post-period effects weighted by the treated units observed at each event time via l_vec), and an Mbar grid from 0 to 2? Are target_label, target_estimate, target_se and every entry of notes reported, and, if the fixed-weight note fired, is the breakdown said to possibly overstate robustness? Is the breakdown correct — the largest Mbar whose robust CI excludes zero, 0 when the original CI already includes zero, and reported as "at least" when every tested value excludes zero? Is the diagonal-sigma caveat carried?',
+      econ: 'is the breakdown M interpreted in plain terms — how large a violation of parallel trends would overturn the result, and is that plausible here — together with the thin-event-time and fixed-weight caveats?',
       qa: 'the HonestDiD sensitivity plot renders and the robust-CI table parses with one row per Mbar',
     },
     execPrompt: (reviews) =>
       `${SHARED}\n\n${cfgContext}\n\nSTEP 5 — HonestDiD sensitivity. Follow ${STEP_GUIDE.sensitivity}.\n` +
-      `Read the primary estimator's event-study triple (primary = ${steps.estimation.primaryEstimator}). MCP: call did_honest_sensitivity with method "relative_magnitudes" and target "post_average"; its breakdown_M, breakdown_censored and significant_original fields follow the definitions below. R: slice the window to about [-5,5], drop the reference period (t=-1), set l_vec = rep(1/npost, npost) (the average of the post-period effects; HonestDiD's own default is only the first post-period effect), and pass it to constructOriginalCS and createSensitivityResults_relativeMagnitudes over Mbarvec = c(0, 0.5, 1, 1.5, 2), refining between the last excluding and the first covering value if needed. The breakdown is the largest Mbar whose robust CI excludes zero; it is 0 when the original CI already includes zero (significantOriginal=false); when every tested value excludes zero, set breakdownCensored=true and report it as "at least". Report the target, the robust CIs per Mbar and the breakdown. Save the sensitivity plot to ${runDir}/figures and the robust-CI table to ${runDir}/tables.\n` +
+      `Read the primary estimator's event-study triple (primary = ${steps.estimation.primaryEstimator}). MCP: call did_honest_sensitivity with method "relative_magnitudes" and do NOT pass target unless the user asked for another: the default is overall_att (post-period effects weighted by the treated units observed at each event time, which equals the estimators' overall ATT; it falls back to post_average when the event study has no recorded composition). Its breakdown_M, breakdown_censored and significant_original fields follow the definitions below; return target_label as target, plus target_estimate, target_se (sqrt(l'Sigma l), weights held fixed) and EVERY entry of notes verbatim (event times in the target resting on fewer than 10 treated clusters; and, when the estimator's own overall-ATT SE exceeds 1.2 x target_se, a note that HonestDiD holds the weights fixed so the breakdown may overstate robustness; set fixedWeightNote accordingly). R: slice the window to about [-5,5], drop the reference period (t=-1), build l_vec from the treated-unit counts at each post event time e >= 0 (l_e = n_e / sum n_e, anticipation periods weight 0; HonestDiD's own default is only the first post-period effect), compute target_estimate = l'beta and target_se = sqrt(l'Sigma l), add the same two notes by hand when they apply, and pass l_vec to constructOriginalCS and createSensitivityResults_relativeMagnitudes over Mbarvec = c(0, 0.5, 1, 1.5, 2), refining between the last excluding and the first covering value if needed. The breakdown is the largest Mbar whose robust CI excludes zero; it is 0 when the original CI already includes zero (significantOriginal=false); when every tested value excludes zero, set breakdownCensored=true and report it as "at least". Report the target (label, estimate, SE), the robust CIs per Mbar, the breakdown and the notes; if the fixed-weight note fired, say the breakdown value may overstate robustness. Save the sensitivity plot to ${runDir}/figures and the robust-CI table to ${runDir}/tables.\n` +
       (reviews ? `\nOpen review issues to resolve:\n${issueBlock(reviews)}\n` : '') +
       `Return JSON with the artifact manifest and a Markdown writeup.`,
   })
@@ -767,8 +853,9 @@ const analysisContext =
   `${cfgContext}\n\nStep results (summaries; full artifacts are under ${runDir}):\n` +
   `- package environment: ${pkgSummary ? brief({ environmentChanges: pkgSummary.environmentChanges, upstreamChecked: false, checks: pkgChecks }) : 'inspection skipped'}\n` +
   `- structure: ${brief({ route, isBalanced: steps.structure?.isBalanced, cohorts: steps.structure?.cohorts, summary: steps.structure?.summary })}\n` +
+  `- cluster variable: ${clusterVar} — ${clusterReasonText}\n` +
   (steps.diagnostics ? `- diagnostics: ${brief({ severity: steps.diagnostics.severity, forbiddenWeightPct: steps.diagnostics.forbiddenWeightPct, negWeightPct: steps.diagnostics.negWeightPct, negWeightSum: steps.diagnostics.negWeightSum, negCellSharePct: steps.diagnostics.negCellSharePct, sensitivityRatio: steps.diagnostics.sensitivityRatio })}\n` : '- diagnostics: (skipped — canonical or advanced)\n') +
-  (steps.estimation ? `- estimation: ${brief({ primary: steps.estimation.primaryEstimator, agree: steps.estimation.agree, cv: steps.estimation.cv, table: steps.estimation.comparisonTable })}\n` : '') +
+  (steps.estimation ? `- estimation: ${brief({ primary: steps.estimation.primaryEstimator, agree: steps.estimation.agree, cv: steps.estimation.cv, clusterSummary: steps.estimation.clusterSummary, table: steps.estimation.comparisonTable, estimates: (steps.estimation.estimates ?? []).map((e) => ({ estimator: e.estimator, ran: e.ran, estimand: e.estimand, comparisonGroup: e.comparisonGroup, clusters: e.clusters, eventComposition: e.eventComposition, reliabilityNotes: e.reliabilityNotes })) })}\n` : '') +
   (steps.power ? `- power: ${brief(steps.power)}\n` : '') +
   (steps.sensitivity ? `- sensitivity: ${brief(steps.sensitivity)}\n` : '') +
   (steps._audit ? `- artifact audit: ${steps._audit.allConsistent ? 'all consistent' : 'issues flagged: ' + issueBlock([steps._audit])}\n` : '') +
@@ -782,10 +869,10 @@ if (!proceed) {
   const aud0 = audienceList[0]
   log('Route is ADVANCED — writing a routing report (the 5-step verdict does not apply).')
   const note = await agent(
-    `${SHARED}\n\n${analysisContext}\n\nThe treatment design is ADVANCED (reversible / continuous / non-binary), so the standard 5-step staggered DiD pipeline does NOT apply and no ATT / power / sensitivity was computed. Write a concise report for a ${aud0.toUpperCase()} audience that summarizes the Step-1 treatment-structure findings (route, cohorts, balance), explains why the heterogeneity-robust staggered estimators are not valid for this design, and points the reader to ${SKILL}/references/did-advanced-methods.md for the appropriate methods (DIDmultiplegtDYN, fect, contdid, DIDHAD, triplediff, synthdid). Do NOT fabricate an effect or an evidence verdict. Return JSON with markdown and verdict="INCONCLUSIVE".`,
+    `${SHARED}\n\n${analysisContext}\n\nThe treatment design is ADVANCED (reversible / continuous / non-binary), so the standard 5-step staggered DiD pipeline does NOT apply and no ATT / power / sensitivity was computed. Write a concise report for a ${aud0.toUpperCase()} audience that summarizes the Step-1 treatment-structure findings (route, cohorts, balance), explains why the heterogeneity-robust staggered estimators are not valid for this design, and points the reader to ${SKILL}/references/did-advanced-methods.md for the appropriate methods (DIDmultiplegtDYN, fect, contdid, DIDHAD, triplediff, synthdid). Do NOT fabricate an effect or an evidence verdict. Return JSON with markdown, verdict="INCONCLUSIVE" and conditionalStatements=[].`,
     { label: 'report:routing', phase: 'Report', schema: REPORT_SCHEMA },
   )
-  reportVariants[aud0] = { markdown: note.markdown, verdict: note.verdict || 'INCONCLUSIVE', reviewRounds: 0 }
+  reportVariants[aud0] = { markdown: note.markdown, verdict: note.verdict || 'INCONCLUSIVE', conditionalStatements: note.conditionalStatements ?? [], reviewRounds: 0 }
   report = reportVariants[aud0]
 } else {
 for (const audience of audienceList) {
@@ -795,8 +882,8 @@ for (const audience of audienceList) {
   let draft = await agent(
     `${SHARED}\n\n${analysisContext}\n\nWrite the overall DiD analysis report for a ${audience.toUpperCase()} audience.\n` +
     `Audience profile: ${AUDIENCE_PROFILE[audience]}\n` +
-    `Structure: Data & design → package status (1-2 lines from the local environment report) → TWFE diagnostics → estimation & comparison → pre-trends & power → sensitivity → VERDICT & caveats. Reference the figures/tables in ${runDir} by path. Use ONLY numbers present in the step results/artifacts — never invent.\n` +
-    `Compute the evidence VERDICT as final_evidence_assessment in ${STEP_GUIDE.sensitivity} does, from six booleans: attSig (the 95% CI of the primary ATT excludes zero), powered (bias ratio < 1), pretestPass (pre-trends p > 0.05; an unavailable pre-test counts as passing), robust (breakdownM >= 1, where breakdownM is the largest Mbar whose robust CI excludes zero; a censored breakdown of at least 1 counts), estimatorsAgree (cv < 0.2) and equivalent (the 95% CI lies within ±nullMargin). A significant ATT is FRAGILE if the pre-test fails or it is not robust, otherwise SUGGESTIVE if underpowered, otherwise MIXED if the estimators disagree, otherwise STRONG EVIDENCE. ${nullMarginRule} Return JSON.`,
+    `Structure: Data & design (state the cluster variable "${clusterVar}" and why: ${clusterReasonText}) → package status (1-2 lines from the local environment report) → TWFE diagnostics (describe which comparisons a two-way fixed-effects regression makes; they do not measure its bias or test the design; never say TWFE can be trusted) → estimation & comparison (per estimator: estimand = average effect over treated unit-periods, comparison group, cluster variable with n_clusters / n_treated_clusters, event-time composition for thin event times, reliability notes; estimators that agree share the data and the parallel-trends assumption, so agreement shows the answer does not hinge on comparison-group or imputation choices, it is NOT independent confirmation) → pre-trends & power (detectable slope in outcome units per period, implied bias for the target, bias ratio; a passed pre-test does not validate identification) → sensitivity (target label, target estimate and SE, breakdown, every note; if the fixed-weight note fired, say the breakdown value may overstate robustness) → VERDICT & caveats. Reference the figures/tables in ${runDir} by path. Use ONLY numbers present in the step results/artifacts — never invent.\n` +
+    `Compute the evidence VERDICT as final_evidence_assessment in ${STEP_GUIDE.sensitivity} does, from six booleans: attSig (the 95% CI of the primary ATT excludes zero), powered (bias ratio < 1), pretestPass (pre-trends p > 0.05; an unavailable pre-test counts as passing), robust (breakdownM >= 1, where breakdownM is the largest Mbar whose robust CI excludes zero; a censored breakdown of at least 1 counts), estimatorsAgree (cv < 0.2) and equivalent (the 95% CI lies within ±nullMargin). Also return conditionalStatements: a short array of strings that state the verdict as conditions — (1) the estimate and its precision (ATT, SE, 95% CI, clustered at "${clusterVar}"); (2) the null margin when relevant (e.g. the CI lies within or reaches beyond ±nullMargin); (3) the sensitivity result, in the form "if post-treatment changes in the violation stay below Mbar = X times the largest pre-treatment change, the 95% interval for the overall ATT excludes zero" (or the matching statement for a censored or zero breakdown); (4) the open assumptions: parallel trends, no anticipation, and the clustering level. The report must say that a passed pre-test does not validate identification. A significant ATT is FRAGILE if the pre-test fails or it is not robust, otherwise SUGGESTIVE if underpowered, otherwise MIXED if the estimators disagree, otherwise STRONG EVIDENCE. ${nullMarginRule} Return JSON.`,
     { label: `report${variantSuffix}`, phase: 'Report', schema: REPORT_SCHEMA },
   )
 
@@ -804,7 +891,7 @@ for (const audience of audienceList) {
   const reviewReportFull = (d) =>
     parallel([
       () => agent(
-        `${SHARED}\n\n${analysisContext}\n\nYou are the CORRECTNESS reviewer for this report draft (independent of the writer). Verify that EVERY quantitative claim matches the step results/artifacts (spot-check files in ${runDir} with Read), that nothing is overstated, that the diagonal-sigma and power caveats are present, and that the verdict follows from its booleans as final_evidence_assessment maps them. ${nullMarginRule}\n\nDraft:\n${d.markdown}\n\nRaise blocking/major issues for any unsupported claim or wrong verdict. Return JSON.`,
+        `${SHARED}\n\n${analysisContext}\n\nYou are the CORRECTNESS reviewer for this report draft (independent of the writer). Verify that EVERY quantitative claim matches the step results/artifacts (spot-check files in ${runDir} with Read), that nothing is overstated, that the diagonal-sigma and power caveats are present, that the verdict follows from its booleans as final_evidence_assessment maps them, that the conditionalStatements match the numbers, that TWFE diagnostics are not presented as a bias measure, that agreement is not presented as independent confirmation, and that a passed pre-test is not presented as validating identification. ${nullMarginRule}\n\nDraft:\n${d.markdown}\n\nRaise blocking/major issues for any unsupported claim or wrong verdict. Return JSON.`,
         { label: `report-review:correctness${variantSuffix}`, phase: 'Report Review', schema: REVIEW_SCHEMA },
       ),
       () => agent(
@@ -816,7 +903,7 @@ for (const audience of audienceList) {
   const reviewReportLite = (d) =>
     parallel([
       () => agent(
-        `${SHARED}\n\n${analysisContext}\n\nYou are the single REVIEWER for this report draft (lite review mode; independent of the writer). Check (1) correctness: EVERY quantitative claim matches the step results/artifacts (spot-check files in ${runDir} with Read), nothing is overstated, the diagonal-sigma and power caveats are present, and the verdict follows from its booleans as final_evidence_assessment maps them (${nullMarginRule}); (2) audience fit for a ${audience.toUpperCase()} audience — profile: ${AUDIENCE_PROFILE[audience]} — right tone and jargon level, a clear headline, appropriate technical depth.\n\nDraft:\n${d.markdown}\n\nRaise blocking/major issues for any unsupported claim, wrong verdict, or serious misfit with the audience. Return JSON.`,
+        `${SHARED}\n\n${analysisContext}\n\nYou are the single REVIEWER for this report draft (lite review mode; independent of the writer). Check (1) correctness: EVERY quantitative claim matches the step results/artifacts (spot-check files in ${runDir} with Read), nothing is overstated, the diagonal-sigma and power caveats are present, the verdict follows from its booleans as final_evidence_assessment maps them (${nullMarginRule}), the conditionalStatements match the numbers, and the report does not present TWFE diagnostics as a bias measure, estimator agreement as independent confirmation, or a passed pre-test as validating identification; (2) audience fit for a ${audience.toUpperCase()} audience — profile: ${AUDIENCE_PROFILE[audience]} — right tone and jargon level, a clear headline, appropriate technical depth.\n\nDraft:\n${d.markdown}\n\nRaise blocking/major issues for any unsupported claim, wrong verdict, or serious misfit with the audience. Return JSON.`,
         { label: `report-review:combined${variantSuffix}`, phase: 'Report Review', schema: REVIEW_SCHEMA },
       ),
     ])
@@ -830,17 +917,64 @@ for (const audience of audienceList) {
     rRound++
     log(`Report (${audience}): revising to address ${openIssues(reviews).length} open issue(s) (round ${rRound}).`)
     draft = await agent(
-      `${SHARED}\n\n${analysisContext}\n\nRevise the ${audience.toUpperCase()}-audience report to address the reviewers' open issues. Do NOT fabricate claims/numbers; concede anything unsupported as an honest limitation. Keep the verdict consistent with its booleans as final_evidence_assessment maps them. ${nullMarginRule}\n\nCurrent draft:\n${draft.markdown}\n\nOpen issues:\n${issueBlock(reviews)}\n\nReturn JSON.`,
+      `${SHARED}\n\n${analysisContext}\n\nRevise the ${audience.toUpperCase()}-audience report to address the reviewers' open issues. Do NOT fabricate claims/numbers; concede anything unsupported as an honest limitation. Keep the verdict consistent with its booleans as final_evidence_assessment maps them, and return conditionalStatements again (updated if the verdict or numbers changed). ${nullMarginRule}\n\nCurrent draft:\n${draft.markdown}\n\nOpen issues:\n${issueBlock(reviews)}\n\nReturn JSON.`,
       { label: lbl(`report${variantSuffix}`, rRound), phase: 'Report Review', schema: REPORT_SCHEMA },
     )
     reviews = await reviewReport(draft)
   }
-  reportVariants[audience] = { markdown: draft.markdown, verdict: draft.verdict, reviewRounds: rRound }
+  reportVariants[audience] = { markdown: draft.markdown, verdict: draft.verdict, conditionalStatements: draft.conditionalStatements ?? [], reviewRounds: rRound }
   if (!report) report = reportVariants[audience]
 }
 }
 
-// ---- 12. Compile --------------------------------------------------------------------
+// ---- 12. Replay (MCP path only) -----------------------------------------------------
+// The R recipes on the fallback path already are the replay, so nothing is exported there.
+let replay = null
+if (execPath === 'mcp' && proceed) {
+  phase('Replay')
+  const exported = await agent(
+    `${SHARED}\n\nExport the agent-free replay of this analysis. Call the did_export_replay MCP tool with dir = the ABSOLUTE path of "${runDir}/replay" (resolve the run directory to an absolute path first), include_data = ${replayIncludeData}, overwrite = false (use true only if that folder already holds a replay.json from an earlier export). ` +
+    `The tool exports the successful R calls recorded by the did-mcp server session this agent talks to. Whether that session also holds the calls made by the earlier step agents is not guaranteed. ` +
+    `If the export fails because nothing replayable was recorded, or the recorded steps lack the primary estimate, rerun the primary chain with the MCP tools and the resolved settings — did_load_panel on the dataset, did_estimate for the primary estimator (${steps.estimation?.primaryEstimator ?? 'cs'}) with cluster_var = "${clusterVar}" and the same options and seed, did_extract_event_study, did_power_analysis, did_honest_sensitivity — then export again (overwrite = true only over a folder holding this run's replay.json). ` +
+    `Report the folder (dir) and the number of steps the export returned. Then find the primary estimate in the export: in its calls.json, the last did_estimate step with estimator "${steps.estimation?.primaryEstimator ?? 'cs'}" (or a did_compare_estimators step that includes it); read overall.att and overall.se from that step's file in expected/ (a compare step keeps them under envelopes.<estimator>.overall) and return them as primaryAtt and primarySe, copied at full precision (do not round). These files hold results, not data. Do not run the replay, and do not print or read any data rows. If it still fails, set exported=false and put the message in error; do not retry with other paths. Return JSON.`,
+    { label: 'replay-export', phase: 'Replay', schema: REPLAY_SCHEMA },
+  )
+  // An export counts only with a folder and a positive step count, whatever the flag says.
+  const replayDir = typeof exported.dir === 'string' && exported.dir.trim() ? exported.dir.trim() : null
+  const replaySteps = Number.isInteger(exported.steps) && exported.steps > 0 ? exported.steps : null
+  const isExported = exported.exported === true && !exported.error && replayDir !== null && replaySteps !== null
+  const primaryName = steps.estimation?.primaryEstimator ?? null
+  const reportedPrimary = (steps.estimation?.estimates ?? []).find((e) => e && e.ran && e.estimator === primaryName) ?? null
+  const primary = {
+    estimator: primaryName,
+    replayedAtt: finiteOrNull(exported.primaryAtt),
+    replayedSe: finiteOrNull(exported.primarySe),
+    reportedAtt: finiteOrNull(reportedPrimary?.overallATT),
+    reportedSe: finiteOrNull(reportedPrimary?.se),
+  }
+  const seComparable = primary.replayedSe !== null && primary.reportedSe !== null
+  const matchesReport = isExported && primary.replayedAtt !== null && primary.reportedAtt !== null
+    ? closeTo(primary.replayedAtt, primary.reportedAtt) && (!seComparable || closeTo(primary.replayedSe, primary.reportedSe))
+    : null
+  replay = {
+    exported: isExported,
+    dir: replayDir,
+    steps: replaySteps,
+    includeData: replayIncludeData,
+    error: isExported ? null : (exported.error ?? 'the export returned no folder or step count'),
+    primary: { ...primary, matchesReport },
+  }
+  log(replay.exported ? `Replay exported to ${replay.dir} (${replay.steps} steps; data ${replayIncludeData ? 'included' : 'not included'}).` : `Replay export failed: ${replay.error}`)
+  if (matchesReport === false) {
+    log(`Replay check: the exported ${primaryName} estimate (ATT ${primary.replayedAtt}, SE ${primary.replayedSe}) differs from the one the report uses (ATT ${primary.reportedAtt}, SE ${primary.reportedSe}), so the replay may not reproduce the reported analysis.`)
+  } else if (isExported && matchesReport === null) {
+    log('Replay check: the primary estimate could not be compared with the report (a value is missing).')
+  }
+} else {
+  log(`Replay export skipped (${execPath === 'mcp' ? 'no analysis ran' : 'R-fallback path: the R recipes are the replay'}).`)
+}
+
+// ---- 13. Compile --------------------------------------------------------------------
 phase('Compile')
 const stepMd = (n, title, s) => (s ? [`${n}_${title}.md`, `# ${title}\n\n${s.markdown ?? s.summary ?? ''}`] : null)
 const reviewSetup = reviewMode === 'lite'
@@ -862,6 +996,8 @@ const implementation = {
   config,
   route,
   nullMargin,
+  cluster: clusterInfo,
+  replay,
   packageScan: pkgSummary ? { environmentChanges: pkgSummary.environmentChanges, upstreamChecked: false, checks: pkgChecks } : null,
   structure: steps.structure ?? null,
   diagnostics: steps.diagnostics ?? null,
@@ -869,7 +1005,7 @@ const implementation = {
   power: steps.power ?? null,
   sensitivity: steps.sensitivity ?? null,
   artifactAudit: steps._audit ?? null,
-  reports: Object.fromEntries(Object.entries(reportVariants).map(([aud, v]) => [aud, { verdict: v.verdict }])),
+  reports: Object.fromEntries(Object.entries(reportVariants).map(([aud, v]) => [aud, { verdict: v.verdict, conditionalStatements: v.conditionalStatements ?? [] }])),
 }
 
 const fileList = [
@@ -885,7 +1021,9 @@ const fileList = [
   ['review-log.md', reviewLog],
   ...Object.entries(reportVariants).map(([aud, v]) => [
     audienceList.length > 1 ? `report-${aud}.md` : 'report.md',
-    `# DiD Analysis Report${audienceList.length > 1 ? ` (${aud})` : ''}\n\n_Evidence verdict: **${v.verdict}**_\n\n${v.markdown}`,
+    `# DiD Analysis Report${audienceList.length > 1 ? ` (${aud})` : ''}\n\n_Evidence verdict: **${v.verdict}**_\n\n` +
+      ((v.conditionalStatements ?? []).length ? `The verdict holds under these conditions:\n\n${v.conditionalStatements.map((c) => `- ${c}`).join('\n')}\n\n` : '') +
+      `${v.markdown}`,
   ]),
 ].filter(Boolean)
 
@@ -927,6 +1065,9 @@ return {
   breakdownM: steps.sensitivity?.breakdownM ?? null,
   breakdownCensored: steps.sensitivity?.breakdownCensored ?? null,
   nullMargin,
+  clusterVar,
+  clusterReason,
+  replay,
   reviewMode,
   verdicts: Object.fromEntries(Object.entries(reportVariants).map(([aud, v]) => [aud, v.verdict])),
   audiences: audienceList,

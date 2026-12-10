@@ -10,6 +10,7 @@
 // - [Dataset runner](#dataset-runner)
 
 import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import {
   AUDIT_SETTINGS,
   exampleBenchmark,
@@ -31,7 +32,7 @@ export const AUDIT_TOOLS = Object.freeze([
   "did_ping", "did_session", "did_load_panel", "did_check_panel", "did_profile_design",
   "did_recode_never_treated", "did_plot_rollout", "did_diagnose_twfe", "did_estimate",
   "did_compare_estimators", "did_extract_event_study", "did_power_analysis",
-  "did_honest_sensitivity", "did_plot", "did_drdid", "did_report",
+  "did_honest_sensitivity", "did_plot", "did_drdid", "did_report", "did_export_replay",
 ]);
 const ROLLOUT_SIZE_INCHES = Object.freeze({ width: 9, height: 7 });
 const S = AUDIT_SETTINGS;
@@ -76,6 +77,7 @@ export const TOOL_ARGS = Object.freeze({
   did_plot: (_p, s) => ({ source_id: s.eventStudyId }),
   did_drdid: (p, s) => ({ panel_id: s.panelId, ...p.drdid, boot: false }),
   did_report: () => ({}),
+  did_export_replay: () => ({}),
 });
 
 const PLACEHOLDER_STATE = Object.freeze({ panelId: "panel_1", eventStudySource: "estimate_1",
@@ -236,6 +238,12 @@ const STEPS = [
     const preview = typeof r?.preview === "string" ? r.preview : "";
     return result(Boolean(r?.path && existsSync(r.path)) && preview.length > 0,
       `path=${r?.path}, preview_len=${preview.length}`, { payloads: [r] });
+  } },
+  { tool: "did_export_replay", run: async (ctx) => {
+    const r = await call(ctx, "did_export_replay");
+    const script = r?.dir ? join(r.dir, "analysis.R") : null;
+    return result(Boolean(script && existsSync(script)) && Number.isInteger(r?.steps) && r.steps > 0,
+      `dir=${r?.dir}, steps=${r?.steps}`, { payloads: [r] });
   } },
 ];
 

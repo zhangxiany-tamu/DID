@@ -16,6 +16,7 @@
 - [Simulating Example Data](#simulating-example-data)
 - [Decision Routing Summary](#decision-routing-summary)
 - [Multi-Level Treatment Structure](#multi-level-treatment-structure)
+- [Assignment Level and Clustering](#assignment-level-and-clustering)
 - [Packages Used Next](#packages-used-next)
 - [Read Next](#read-next)
 
@@ -780,6 +781,61 @@ When treatment is assigned at a higher level than the units of observation (e.g.
 4. **Aggregation option**: When treatment is at the state level, you can aggregate outcomes to the state level (using population weights) before estimation. This simplifies analysis and avoids few-cluster issues but changes the estimand (state-average effect vs. county-level effect).
 
 > See [Clustering Standard Errors](did-step-3-estimation.md#clustering-standard-errors) for few-cluster diagnostics and options.
+
+## Assignment Level and Clustering
+
+Standard errors should cluster at the level at which treatment was assigned, not at the unit of observation. Units in the same state, school or firm share the assignment and its shocks, so their outcomes are correlated within treatment status; clustering by unit treats them as independent and gives standard errors that are too small (Bertrand, Duflo and Mullainathan 2004). When assignment is clustered, the cluster-robust variance is the one that targets the design-based uncertainty about the effect (Abadie, Athey, Imbens and Wooldridge 2023). The panel's own unit id is therefore the right cluster only when treatment was assigned unit by unit.
+
+**Detection rule.** A column is reported as a candidate assignment level when all of these hold:
+
+- it is constant within each unit and has no missing values;
+- it has at least 2 groups and at most half as many groups as units (coarser than the unit);
+- it has more groups than distinct treatment timings, with never-treated counting as one timing, so it is not just a recoding of the timing column;
+- treatment timing is constant within each of its groups (one timing per group).
+
+The columns are listed finest first. The rule only finds candidates; whether treatment was in fact assigned at that level is a design fact you confirm. The MCP returns them as `assignment_levels` (`var`, `n_groups`, `n_treated_groups`) and writes `assignment_note` for the finest one; pass that column as `cluster_var` to every estimator (see [Clustering](did-step-3-estimation.md#clustering-at-the-assignment-level)).
+
+```r
+# Copied verbatim from mcp/r/step1_profile.R. Needs never_treated_rows()
+# from "Never-Treated Coding Conversion" above.
+assignment_levels <- function(data, id_var, time_var, treat_timing_var, exclude = character()) {
+  first <- !duplicated(data[[id_var]])
+  n_units <- sum(first)
+  never <- never_treated_rows(data, treat_timing_var)
+  timing <- ifelse(never, "never", as.character(data[[treat_timing_var]]))
+  n_timings <- length(unique(timing[first]))
+  skip <- c(id_var, time_var, treat_timing_var, exclude)
+  per_column <- function(var) {
+    groups <- as.character(data[[var]])
+    if (anyNA(groups)) return(NULL)
+    within_unit <- tapply(groups, data[[id_var]], function(x) length(unique(x)) == 1L)
+    if (!all(within_unit)) return(NULL)
+    n_groups <- length(unique(groups[first]))
+    if (n_groups < 2L || n_groups > n_units / 2 || n_groups <= n_timings) return(NULL)
+    nests <- tapply(timing[first], groups[first], function(x) length(unique(x)) == 1L)
+    if (!all(nests)) return(NULL)
+    list(var = var, n_groups = n_groups,
+         n_treated_groups = length(unique(groups[first][timing[first] != "never"])))
+  }
+  found <- Filter(Negate(is.null), lapply(setdiff(names(data), skip), per_column))
+  found[order(-vapply(found, function(x) x$n_groups, numeric(1)))]
+}
+
+assignment_level_note <- function(levels) {
+  if (length(levels) == 0) return(NULL)
+  top <- levels[[1]]
+  sprintf(paste0(
+    "Treatment timing is constant within %s (%d groups, %d treated). If treatment was assigned ",
+    "by %s, cluster by it (cluster_var = \"%s\"); clustering by unit would understate uncertainty."),
+    top$var, top$n_groups, top$n_treated_groups, top$var, top$var)
+}
+
+mpdta$state <- mpdta$countyreal %/% 1000          # state code embedded in the county id
+levels <- assignment_levels(mpdta, "countyreal", "year", "first.treat")
+cat(assignment_level_note(levels), "\n")
+```
+
+`mpdta` carries no state column; the line above builds one (29 states, 13 of them with treated counties) and the detection then names `state`. In a real panel the column already exists. Always report the number of treated clusters next to the estimates; fewer than 10 is a reliability warning ([Few-Cluster Problem](did-step-3-estimation.md#few-cluster-problem)).
 
 ## Packages Used Next
 

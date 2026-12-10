@@ -1,0 +1,229 @@
+[
+  {
+    "seq": 1,
+    "tool": "did_load_panel",
+    "method": "load_panel",
+    "handles_created": [
+      "panel_1"
+    ],
+    "params": {
+      "path": "mpdta.csv",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "treat_var": "",
+      "outcome_var": "lemp",
+      "handle_id": "panel_1"
+    },
+    "input_params": [
+      "path"
+    ]
+  },
+  {
+    "seq": 2,
+    "tool": "did_check_panel",
+    "method": "check_panel",
+    "handles_created": [],
+    "params": {
+      "panel_id": "panel_1",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 3,
+    "tool": "did_profile_design",
+    "method": "profile_design",
+    "handles_created": [
+      "design_profile_1"
+    ],
+    "params": {
+      "panel_id": "panel_1",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "treat_var": "",
+      "handle_id": "design_profile_1"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 4,
+    "tool": "did_plot_rollout",
+    "method": "plot_rollout",
+    "handles_created": [
+      "plot_1"
+    ],
+    "params": {
+      "panel_id": "panel_1",
+      "plot_type": "rollout",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "outcome_var": "lemp",
+      "handle_id_rollout": "plot_1"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 5,
+    "tool": "did_diagnose_twfe",
+    "method": "diagnose_twfe",
+    "handles_created": [
+      "twfe_diagnostic_1"
+    ],
+    "params": {
+      "panel_id": "panel_1",
+      "handle_id": "twfe_diagnostic_1",
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "outcome_var": "lemp"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 6,
+    "tool": "did_compare_estimators",
+    "method": "compare_estimators",
+    "handles_created": [
+      "estimate_1",
+      "estimate_2",
+      "estimate_3",
+      "estimate_4",
+      "estimate_5"
+    ],
+    "params": {
+      "panel_id": "panel_1",
+      "estimators": [
+        "cs",
+        "sa",
+        "bjs",
+        "did2s",
+        "staggered"
+      ],
+      "handle_ids": [
+        "estimate_1",
+        "estimate_2",
+        "estimate_3",
+        "estimate_4",
+        "estimate_5"
+      ],
+      "id_var": "countyreal",
+      "time_var": "year",
+      "treat_timing_var": "first.treat",
+      "treat_var": "",
+      "outcome_var": "lemp",
+      "xformla_vars": [],
+      "cluster_var": "state",
+      "base_period": "universal",
+      "seed": 20231
+    },
+    "input_params": []
+  },
+  {
+    "seq": 7,
+    "tool": "did_extract_event_study",
+    "method": "extract_event_study",
+    "handles_created": [
+      "event_study_1"
+    ],
+    "params": {
+      "estimate_id": "estimate_1",
+      "handle_id": "event_study_1"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 8,
+    "tool": "did_power_analysis",
+    "method": "power_analysis",
+    "handles_created": [
+      "power_result_1"
+    ],
+    "params": {
+      "event_study_id": "event_study_1",
+      "handle_id": "power_result_1",
+      "target_powers": [
+        0.5,
+        0.8
+      ],
+      "seed": 20260101
+    },
+    "input_params": [],
+    "seed_made_explicit": 20260101
+  },
+  {
+    "seq": 9,
+    "tool": "did_honest_sensitivity",
+    "method": "honest_sensitivity",
+    "handles_created": [
+      "honest_result_1"
+    ],
+    "params": {
+      "event_study_id": "event_study_1",
+      "handle_id": "honest_result_1",
+      "method": "relative_magnitudes",
+      "refine_breakdown": true
+    },
+    "input_params": []
+  },
+  {
+    "seq": 10,
+    "tool": "did_plot",
+    "method": "plot",
+    "handles_created": [
+      "plot_2"
+    ],
+    "params": {
+      "source_id": "event_study_1",
+      "handle_id": "plot_2",
+      "title": "Callaway–Sant'Anna event study, mpdta"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 11,
+    "tool": "did_plot",
+    "method": "plot",
+    "handles_created": [
+      "plot_3"
+    ],
+    "params": {
+      "source_id": "honest_result_1",
+      "handle_id": "plot_3",
+      "title": "HonestDiD relative magnitudes: overall ATT"
+    },
+    "input_params": []
+  },
+  {
+    "seq": 12,
+    "tool": "did_report",
+    "method": "report",
+    "handles_created": [
+      "report_1"
+    ],
+    "params": {
+      "handle_id": "report_1",
+      "handle_types": {
+        "panel_1": "panel",
+        "design_profile_1": "design_profile",
+        "plot_1": "plot",
+        "twfe_diagnostic_1": "twfe_diagnostic",
+        "estimate_1": "estimate",
+        "estimate_2": "estimate",
+        "estimate_3": "estimate",
+        "estimate_4": "estimate",
+        "estimate_5": "estimate",
+        "event_study_1": "event_study",
+        "power_result_1": "power_result",
+        "honest_result_1": "honest_result",
+        "plot_2": "plot",
+        "plot_3": "plot"
+      }
+    },
+    "input_params": []
+  }
+]

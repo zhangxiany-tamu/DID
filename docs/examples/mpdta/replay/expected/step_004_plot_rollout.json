@@ -1,0 +1,12 @@
+{
+  "panel": "panel_1",
+  "plot_type": "rollout",
+  "plots": [
+    {
+      "handle": "plot_1",
+      "kind": "rollout",
+      "path": "plot_1.png"
+    }
+  ],
+  "plots_dir": "did-mcp-plots"
+}

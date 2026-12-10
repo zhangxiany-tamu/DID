@@ -6,7 +6,9 @@ MCP server that exposes the `did-analysis` skill's 5-step workflow as agent-call
 
 - [Architecture](#architecture)
 - [Status](#status)
+- [Tool contract changes in 2.2.0](#tool-contract-changes-in-220)
 - [Tool contract changes in 2.1.0](#tool-contract-changes-in-210)
+- [Replay export](#replay-export)
 - [Build](#build)
 - [Configuration](#configuration)
 - [R packages](#r-packages)
@@ -40,6 +42,75 @@ See `../AGENTS.md` for monorepo conventions; the skill's workflow contracts live
 **Phase 5 (shipped)** — Step 2 TWFE diagnostics: `did_diagnose_twfe` (bacondecomp::bacon + TwoWayFEWeights::twowayfeweights, unified severity bands, auto-synthesized post-indicator, bacon skipped on unbalanced / very large panels with a weights-only fallback).
 
 **Phase 6 (shipped)** — polish: `did_plot` (event-study or HonestDiD sensitivity plot), `did_drdid` (standalone doubly-robust DiD for two-period slices), `did_report` (markdown narrative across every step in a session), Parquet loader in `did_load_panel`, minimal vitest coverage of the TS tool wiring.
+
+**Phase 7 (shipped)** — `did_export_replay`: an agent-free replay folder (see [Replay export](#replay-export)). With it the server has 17 tools.
+
+## Tool contract changes in 2.2.0
+
+These changes can alter results. Re-run analyses made with earlier versions instead of
+comparing old and new numbers directly.
+
+- **`did_honest_sensitivity` default target (behaviour change):** the default `target` is now
+  `"overall_att"`, not `"post_average"`. It weights the post-period effects (e ≥ 0; anticipation
+  periods get weight 0) by the treated units observed at each event time. In a balanced panel
+  this is the estimators' overall ATT (the average over treated unit-periods); for
+  Callaway–Sant'Anna it equals `did`'s simple aggregation exactly. To keep the old behaviour pass
+  `target: "post_average"` (the equally weighted average of the effects at e ≥ 0). When an event
+  study has no composition (for example one built without `did_estimate`), the default falls back
+  to `post_average`; asking for `overall_att` explicitly then fails with a message.
+- **`did_honest_sensitivity` new fields:** `target_estimate` and `target_se` (`sqrt(l'Σl)`,
+  weights held fixed), and `notes`. Notes name event times in the target that rest on fewer than
+  10 treated clusters, and warn when the estimator's own overall-ATT standard error exceeds 1.2
+  times `target_se`: HonestDiD holds the weights fixed, so the breakdown may overstate
+  robustness. On `did::mpdta` clustered by state, `did`'s SE for the simple ATT is 0.0155
+  (analytic) or 0.0171 (bootstrap) against 0.0096 for the fixed-weight combination; at the county
+  level they agree (0.0121 and 0.0117). When an event window leaves out post event times the
+  estimate observes (`max_post_periods` here, or `max_e` given to `did_estimate` or
+  `did_extract_event_study`), the overall-ATT target covers the window only: `target_label` says
+  "overall ATT over the window only", a note names the event times left out and how to include
+  them, and the standard-error comparison is skipped. Estimates record those event times in
+  `metadata.observed_post_event_times`, and event-study handles carry them. When the default
+  target falls back to `post_average` because the composition has no treated units at some post
+  event time, a note says so.
+- **`cluster_var`:** `did_profile_design` now returns `assignment_levels` (`var`, `n_groups`,
+  `n_treated_groups`, finest first) and, when a column qualifies, `assignment_note`. Pass that
+  column as `cluster_var` to `did_estimate` and `did_compare_estimators`; the default remains the
+  unit id, which understates uncertainty when treatment was assigned at a higher level. A column
+  qualifies when it is constant within each unit, has no missing values, has at least 2 groups
+  and at most half as many groups as units, has more groups than distinct treatment timings
+  (never treated counts as one), and has one timing per group.
+- **Cluster metadata:** estimate metadata gains `clusters` (`var`, `unit_level`, `n_clusters`,
+  `n_treated_clusters`, `n_never_treated_clusters`, `treated_clusters_by_cohort`, `applied`,
+  `few_threshold` = 10) and `event_composition` (per event time: cohorts, `n_treated_units`,
+  `n_treated_clusters`). Warnings cover fewer than 10 treated clusters overall or at some event
+  times, and that `staggered` cannot cluster. `did_extract_event_study` handles carry `clusters`,
+  `event_composition` and `source_overall` (`att`, `se` of the source estimate). Both describe the
+  estimator's own sample: a unit counts at event time e when it has an outcome in period g + e.
+  `cs` counts the rows `did` used (its own data: rows with missing values dropped, the periods it
+  cannot use left out, then units not observed in every remaining period; cohorts it did not
+  estimate count as untreated) and `staggered` the rows its balancing keeps (rows with a missing
+  outcome dropped, then units not observed in every period, then single-unit cohorts); both say in
+  `metadata.warnings` how many units were left out, and their estimates are those of the packages
+  called directly. `sa` counts the rows `feols` used, so without never-treated units the
+  last-treated cohort is a control, not treated.
+- **Sun–Abraham comparison group:** reported as `nevertreated` when never-treated units exist
+  (was `never_or_last_cohort`). Without them it stays `last_treated_cohort`. `staggered`'s
+  normalized e = −1 row is flagged as the reference.
+- **`did_power_analysis`:** optional `target` (as in `did_honest_sensitivity`); the result carries
+  `target` (`target`, `target_label`, `l_vec`, `estimate`) and `notes`, which say when the target
+  leaves out post event times an event window (`max_e`) cut or falls back to equal weights. Each
+  detectable slope has `slope`
+  (outcome units per period), `implied_bias` (slope × Σ l_e (e − reference)) and `bias_ratio`
+  (`|implied_bias| / |target estimate|`). New `seed` (default 20260101) fixes the randomized
+  integrals in `pretrends`; the value used is returned as `seed_used`.
+- **`did_export_replay` (new, 17th tool):** writes an agent-free replay folder; see
+  [Replay export](#replay-export). Call it at the end with a durable absolute `dir`; data are
+  copied only with `include_data`.
+- **`did_drdid`:** new `seed`. With `boot: true` the bootstrap runs under it (default 20260101)
+  and `metadata.seed_used` reports it, so reruns and replays agree.
+- **`did_ping`:** returns `setup` (`ready`, `missing_required`, `missing_optional`,
+  `install_command`, `installer`). When `ready` is false, show the user `install_command`.
+  `./install.sh --check` runs the same prerequisite check from the command line.
 
 ## Tool contract changes in 2.1.0
 
@@ -78,7 +149,7 @@ comparing old and new numbers directly.
   call that runs past it is stopped, its R worker is replaced, and the session's handles are
   restored.
 - **`did_honest_sensitivity`:** new `target` names the parameter the bounds are for:
-  `"post_average"` (default, the average of the post-treatment effects) or `"first_post"`.
+  `"post_average"` (the default in 2.1.0; the default is `"overall_att"` from 2.2.0) or `"first_post"`.
   `l_vec` gives custom weights over the post-treatment periods and overrides `target`.
   The response names the target it used.
 - **`did_honest_sensitivity` breakdown:** `breakdown_M` is the largest tested M whose
@@ -86,6 +157,63 @@ comparing old and new numbers directly.
   excludes zero, so the true breakdown lies above the grid. `significant_original` is false
   when the original confidence interval already covers zero; `breakdown_M` is then 0.
 - **`did_power_analysis`:** `alpha` is removed; `pretrends::slope_for_power` never used it.
+
+## Replay export
+
+`did_export_replay` writes the session's analysis as a folder that a coauthor or referee
+reruns with only R and the R packages: no agent, no Node, no MCP server.
+
+```text
+did_export_replay { "dir": "/abs/path/to/replay", "include_data": false, "overwrite": false }
+```
+
+- `dir`: absolute path of a durable folder. Default: `replay/` in the session output folder
+  (a temporary location; pass a durable `dir` to keep the export).
+- `include_data` (default `false`): copy the input files into `data/`. Otherwise only their
+  names, sizes and SHA-256 checksums are recorded.
+- `overwrite` (default `false`): a non-empty `dir` is refused unless `overwrite` is `true`
+  and the folder holds a did-mcp `replay.json` from an earlier export. An overwrite removes
+  only what an export or a replay run writes: the top-level files, the step files in
+  `expected/` and `results/`, and the R sources `replay.json` lists. `data/`, `outputs/` and
+  any other file stay.
+
+The server logs every successful R call a tool makes (sequence number, tool, RPC method, the
+exact params, handles created, the result and the input files' checksums). Failed calls and
+`ping`, `restore`, `list_objects` and `drop_object` are not logged. The result names the folder,
+the number of steps and the files written.
+
+| File | Content |
+|---|---|
+| `analysis.R` | One commented block per step; each passes the step's params, as a JSON literal, to the same `dispatch()` the server uses |
+| `R/` | Copies of the R sources the bridge loads, plus `replay_runner.R` |
+| `calls.json` | The steps: tool, RPC method, params, handles created |
+| `inputs.json` | Input file names, sizes and SHA-256 |
+| `environment.json` | R version, platform, did-mcp version, package versions |
+| `expected/` | The original result of each step |
+| `results/` | Written by each rerun |
+| `README.md`, `replay.json` | Instructions and the marker an overwrite requires |
+
+Rerun with `Rscript analysis.R` from any folder (not `--vanilla`, so the user's library or
+renv applies, or set `R_LIBS`). Inputs come from `data/` next to the script or from
+`DID_REPLAY_DATA_DIR`. The script verifies the checksums first and stops on a mismatch
+(`DID_REPLAY_IGNORE_CHECKSUMS=1` skips this), warns when an installed package version differs
+from `environment.json`, and at the end compares every step's result with `expected/`:
+numbers at a relative tolerance of 1e-8, text exactly once local paths in it are reduced to
+their last part and date-times (when a step ran, as in the report's "Generated" line) are
+masked. Fields that hold file paths, timings or package provenance are skipped. It
+prints `REPLAY MATCH` or `REPLAY MISMATCH` (exit status 1).
+
+Absolute local paths are never written: input files are renamed to their base names, and
+paths in the recorded results are reduced to their last part. One rule does this for the
+export and for the rerun (`scrubPaths` in `src/replay/spec.ts`, `replay_scrub_text` in
+`r/replay_runner.R`; `src/replay/scrub-cases.json` tests both). Known local folders (home,
+temp, output and input folders) are recognised whole, even with spaces in their names.
+
+Seeds. Every random step runs under a seed that is part of its params. When a call carried
+none, the seed R used (`seed_used`, default `20260101`) is written into `analysis.R` and
+`calls.json` (`seed_made_explicit`). `did_power_analysis` now takes an optional `seed` too:
+pretrends computes power with `mvtnorm::pmvnorm`, a randomized integral, so unseeded runs
+differed in the fourth digit. It runs under the seed and returns `seed_used`.
 
 ## Build
 

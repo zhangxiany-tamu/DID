@@ -97,10 +97,14 @@ run_drdid <- function(df, schema, params, handle_id) {
   if (!is.null(params$weights_var) && nzchar(params$weights_var)) {
     dr_args$weightsname <- params$weights_var
   }
-  if (!is.null(params$boot)) dr_args$boot <- isTRUE(params$boot)
+  boot <- isTRUE(params$boot)
+  if (!is.null(params$boot)) dr_args$boot <- boot
   if (!is.null(params$nboot)) dr_args$nboot <- as.integer(params$nboot)
 
-  res <- do.call(DRDID::drdid, dr_args)
+  # The bootstrap draws random weights: run it under a fixed seed (the
+  # request's, else the documented default) so reruns and replays agree.
+  seed <- if (boot) resolve_seed(params) else NULL
+  res <- if (boot) with_seed(seed, do.call(DRDID::drdid, dr_args)) else do.call(DRDID::drdid, dr_args)
 
   # res has fields: ATT, se, uci, lci, boots, ...
   overall <- make_overall(res$ATT, res$se)
@@ -127,6 +131,7 @@ run_drdid <- function(df, schema, params, handle_id) {
     reliability_notes  = as.list(reliability_notes),
     warnings           = list()
   )
+  if (!is.null(seed)) metadata$seed_used <- seed
 
   # DRDID returns no event study (single ATT). Keep the envelope shape for
   # consistency with other estimators.

@@ -167,6 +167,18 @@ run_with_capture <- function(id, body_fn, warning_filter = NULL) {
 
 # ## Dispatch
 
+# Runs a handler whose numbers depend on random draws under a fixed seed (the
+# request's `seed`, else the documented default) and reports the seed as
+# `seed_used`. pretrends computes power with mvtnorm::pmvnorm, a randomized
+# integral: unseeded, two runs differ in the fourth digit, and a replay export
+# could not reproduce the numbers. The caller's RNG state is restored.
+dispatch_seeded <- function(id, params, handler) {
+  seed <- resolve_seed(params)
+  resp <- with_seed(seed, handler(id, params))
+  if (is.list(resp$result)) resp$result$seed_used <- seed
+  resp
+}
+
 route_method <- function(id, method, params) {
   switch(method,
     "ping"                  = dispatch_ping(id, params),
@@ -182,7 +194,7 @@ route_method <- function(id, method, params) {
     "compare_estimators"    = dispatch_compare_estimators(id, params),
     "extract_event_study"   = dispatch_extract_event_study(id, params),
     "honest_sensitivity"    = dispatch_honest_sensitivity(id, params),
-    "power_analysis"        = dispatch_power_analysis(id, params),
+    "power_analysis"        = dispatch_seeded(id, params, dispatch_power_analysis),
     "diagnose_twfe"         = dispatch_diagnose_twfe(id, params),
     "plot"                  = dispatch_plot(id, params),
     "drdid"                 = dispatch_drdid(id, params),
@@ -231,6 +243,7 @@ dispatch_ping <- function(id, params) {
       r_version = paste(R.version$major, R.version$minor, sep = "."),
       r_platform = R.version$platform,
       package_provenance = did_runtime_provenance(),
+      setup = did_runtime_setup(),
       jsonlite_version = as.character(packageVersion("jsonlite")),
       echo = params$echo %||% "",
       bridge_pid = Sys.getpid()

@@ -19,8 +19,8 @@ This step focuses on statistical power for pre-trend testing. Treat this file as
 When `did-mcp` is registered, call `did_power_analysis` on an `event_study` handle (produced by `did_extract_event_study`) instead of running `pretrends::slope_for_power` manually.
 
 - **Tool**: `did_power_analysis`
-- **Inputs**: `event_study_id` (required), `target_powers` (default `[0.5, 0.8]`), `reference_period` (default: the omitted reference period recorded with the event study, -1 or -1 - anticipation for CS; always passed to pretrends), optional `deltatrue` (a hypothesized trend, one value per event time, equal to `slope * (t - reference_period)` for a linear trend). Pre-periods are `t < reference_period`, post-periods `t > reference_period`. With `deltatrue`, the tool also runs `pretrends::pretrends()` and returns its `df_power` table.
-- **Output**: `power_result_N` handle + `detectable_slopes` (one entry per target power), plus the optional `pretrends` payload.
+- **Inputs**: `event_study_id` (required), `target_powers` (default `[0.5, 0.8]`), `reference_period` (default: the omitted reference period recorded with the event study, -1 or -1 - anticipation for CS; always passed to pretrends), optional `target` (`overall_att`, the default of Step 5, `post_average` or `first_post`; sets the weights `l` used for the bias ratio), optional `seed` (default 20260101; the value used is returned as `seed_used`), optional `deltatrue` (a hypothesized trend, one value per event time, equal to `slope * (t - reference_period)` for a linear trend). Pre-periods are `t < reference_period`, post-periods `t > reference_period`. With `deltatrue`, the tool also runs `pretrends::pretrends()` and returns its `df_power` table.
+- **Output**: `power_result_N` handle + `detectable_slopes` (one entry per target power), plus the optional `pretrends` payload. Each detectable slope carries `slope` (outcome units per period), `implied_bias` (the bias a linear violation of that slope would cause in the target) and `bias_ratio` (`|implied_bias| / |target estimate|`). The `target` block holds the weights `l_vec` and the target estimate. Report the slope first and the rating second; the weights follow [Contextualizing the Detectable Slope](#contextualizing-the-detectable-slope).
 - **Refused input**: a CS event study estimated with `base_period = "varying"`. Re-run `did_estimate` with `base_period = "universal"`.
 - **Warnings**: if the event study has `sigma_is_diagonal_fallback = true` (BJS and staggered; CS, SA and did2s carry a full covariance), off-diagonal covariance is ignored. The pre-period coefficients of did2s and staggered are not comparable placebo estimates (did2s puts the pre-treatment observations in its first stage; staggered assumes random treatment timing), so use a `cs` or `sa` event study for Step 4. Report these caveats.
 
@@ -183,22 +183,48 @@ stopifnot(min(eigen(sigma, symmetric = TRUE, only.values = TRUE)$values) > 0)
 
 ### Contextualizing the Detectable Slope
 
-Absolute slopes are scale-dependent. Express the detectable trend as the bias it would cause if it continued after treatment. A linear violation `slope * (t - ref)` biases the event-study coefficient at post-period `e` by `slope * (e - ref)`, so it biases the average of the coefficients at `e >= 0` by `slope * mean(e - ref)`. Compare that with the same average estimated from the data (the target Step 5 uses by default; anticipation periods between the reference and 0 are left out of both):
+Report the detectable slope first, in outcome units per period, then say what it would do to the quantity you will report. A linear violation `slope * (t - ref)` biases the event-study coefficient at post-period `e` by `slope * (e - ref)`. A target `sum_e l_e * beta_e` is therefore biased by
+
+```text
+implied_bias = slope * sum_e l_e * (e - ref)        bias_ratio = |implied_bias| / |sum_e l_e * beta_e|
+```
+
+Use the same weights `l` as Step 5. For the default target, the overall ATT, `l_e` is the share of treated units observed at post-period `e >= 0` (anticipation periods between the reference and 0 get weight 0). With equal weights this is `post_average`; with one weight on `e = 0` it is `first_post`. The weights matter: early event times rest on many cohorts and late ones on few, so equal weights overstate the bias of the overall ATT. `did_power_analysis` returns `implied_bias` and `bias_ratio` for its `target`, with `notes` when an event window (`max_e`) cut post event times from the target or the default fell back to equal weights; report them.
 
 ```r
-assess_power_context <- function(slope, betahat, tVec, referencePeriod = -1) {
+# Treated units observed at each event time: the weights of the overall ATT.
+# Pass the sample the estimator used, without always-treated units (Step 3): for
+# CS the rows did kept (cs$DIDparams$data, counting cohorts outside cs$group as
+# untreated), for staggered its balanced panel, for SA without never-treated
+# units the periods before the last cohort is treated.
+# With yname, rows without an outcome do not count (as in did_estimate).
+treated_units_by_event_time <- function(data, idname, tname, gname, event_times,
+                                        yname = NULL) {
+  if (!is.null(yname)) data <- data[!is.na(data[[yname]]), , drop = FALSE]
+  g <- data[[gname]]
+  treated <- !is.na(g) & is.finite(g) & g > 0
+  e <- data[[tname]][treated] - g[treated]
+  ids <- data[[idname]][treated]
+  vapply(event_times, function(k) length(unique(ids[e == k])), numeric(1))
+}
+
+# n_treated: treated units at each element of tVec; NULL gives equal weights
+assess_power_context <- function(slope, betahat, tVec, referencePeriod = -1,
+                                 n_treated = NULL) {
   post <- tVec >= 0                              # e = 0, 1, ...
-  post_avg <- mean(betahat[post])                # estimated post-period average
-  implied_bias <- abs(slope) * mean(tVec[post] - referencePeriod)
-  bias_ratio <- implied_bias / abs(post_avg)
+  w <- if (is.null(n_treated)) rep(1, sum(post)) else n_treated[post]
+  l <- w / sum(w)                                # target weights
+  target_est <- sum(l * betahat[post])
+  implied_bias <- abs(slope) * sum(l * (tVec[post] - referencePeriod))
+  bias_ratio <- implied_bias / abs(target_est)
 
   quality <- if (bias_ratio < 0.05) "EXCELLENT" else
     if (bias_ratio < 0.25) "GOOD" else
     if (bias_ratio < 1.0) "MODERATE" else "POOR"
 
-  cat(sprintf("Detectable slope:                  %.4f\n", slope))
-  cat(sprintf("Implied bias of post-period mean:  %.4f\n", implied_bias))
-  cat(sprintf("Estimated post-period mean:        %.4f\n", post_avg))
+  cat(sprintf("Detectable slope (outcome units per period): %.4f\n", slope))
+  cat(sprintf("Implied bias of the target:        %.4f\n", implied_bias))
+  cat(sprintf("Estimated target:                  %.4f\n", target_est))
   cat(sprintf("Bias ratio (bias / |estimate|):    %.2f\n", bias_ratio))
   cat(sprintf("Power quality:                     %s\n", quality))
   if (quality == "POOR") {
@@ -206,12 +232,17 @@ assess_power_context <- function(slope, betahat, tVec, referencePeriod = -1) {
     cat("pre-test half the time: a non-significant pre-test is uninformative.\n")
   }
   invisible(list(implied_bias = implied_bias, bias_ratio = bias_ratio,
-                 quality = quality))
+                 target_estimate = target_est, quality = quality))
 }
 
-assess_power_context(slope_50, betahat, tVec, referencePeriod = ref)
-# mpdta (CS, not-yet-treated): implied bias 0.034, post-period mean -0.077,
-# bias ratio 0.44 -> MODERATE
+n_treated <- treated_units_by_event_time(mpdta, "countyreal", "year", "first.treat", tVec)
+assess_power_context(slope_50, betahat, tVec, referencePeriod = ref,
+                     n_treated = n_treated)
+# mpdta (CS, not-yet-treated, county-level SEs): slope 0.0136, treated units
+# 191, 60, 20, 20 at e = 0..3 -> implied bias 0.021, target -0.040,
+# bias ratio 0.53 -> MODERATE.
+# Clustered by state (docs/examples/mpdta): slope 0.0227, implied bias 0.035,
+# bias ratio 0.89 -> MODERATE, close to POOR.
 ```
 
 **Relative power thresholds** (heuristics; "bias ratio" as defined above):

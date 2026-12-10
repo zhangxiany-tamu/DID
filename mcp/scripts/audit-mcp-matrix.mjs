@@ -2,7 +2,7 @@
 // ============================================================================
 // did-mcp — MCP audit matrix
 // ============================================================================
-// Runs all 16 did_* tools on each DID Examples dataset and records a
+// Runs every did_* tool on each DID Examples dataset and records a
 // PASS/FAIL cell per tool, scored against the shared benchmark table in
 // scripts/did-examples-lib.mjs. Writes
 //   mcp/validation-output/audit-mcp-matrix-<RUN_ID>.{md,json}

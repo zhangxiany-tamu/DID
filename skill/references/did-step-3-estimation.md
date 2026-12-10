@@ -17,6 +17,10 @@
   - [Estimator Failure / Fallback Decision Tree](#estimator-failure--fallback-decision-tree)
 - [Common Pitfalls](#common-pitfalls)
 - [Clustering Standard Errors](#clustering-standard-errors)
+  - [Clustering at the Assignment Level](#clustering-at-the-assignment-level)
+  - [Few-Cluster Problem](#few-cluster-problem)
+  - [Event-Time Composition](#event-time-composition)
+  - [What Agreement Between Estimators Shows](#what-agreement-between-estimators-shows)
 - [Iterative Parallel Trends Workflow](#iterative-parallel-trends-workflow)
   - [Step A: Assess Selection Mechanisms](#step-a-assess-selection-mechanisms)
   - [Step B: Estimate Without Covariates First](#step-b-estimate-without-covariates-first)
@@ -41,7 +45,7 @@ When `did-mcp` is registered, run estimators via the three Step 3 tools instead 
 
 **Always-treated units** (first treated at or before the first sample period) are dropped before every estimator, as `did` does; the count is `metadata.n_always_treated_dropped`, with the warning "Dropped N always-treated unit(s) ...". **SA without never-treated units** uses the last-treated cohort G as the control and drops periods >= G; the metadata then has `control_group = "last_treated_cohort"` and `control_cutoff_period = G`.
 
-**Covariates**: pass `xformla_vars: string[]` (e.g. `["lpop"]`). `cs` uses `xformla`; `sa`, `bjs` and `did2s` interact time-invariant covariates with time; `staggered` rejects covariates. **Clustering**: pass `cluster_var`; defaults to the panel's id_var. **Event window**: `min_e` / `max_e` restrict the event-study output.
+**Covariates**: pass `xformla_vars: string[]` (e.g. `["lpop"]`). `cs` uses `xformla`; `sa`, `bjs` and `did2s` interact time-invariant covariates with time; `staggered` rejects covariates. **Clustering**: pass `cluster_var`; defaults to the panel's id_var. When `did_profile_design` returns an `assignment_note`, pass its column as `cluster_var` to every estimator ([Clustering at the Assignment Level](#clustering-at-the-assignment-level)). Each estimate's metadata then carries `clusters` (`var`, `n_clusters`, `n_treated_clusters`, `n_never_treated_clusters`, `treated_clusters_by_cohort`, `applied`, `few_threshold`) and `event_composition` (cohorts, treated units and treated clusters at each event time), plus reliability notes; `staggered` cannot cluster and says so. SA's comparison group is reported as `nevertreated` when never-treated units exist. **Event window**: `min_e` / `max_e` restrict the event-study output.
 
 **Covariate-aware single-period DiD**: for a two-period design with covariates, use `did_drdid` (wraps `DRDID::drdid`); see Step 5.
 
@@ -661,7 +665,7 @@ print(results)
 # CS -0.0400, SA -0.0400, BJS -0.0477, Gardner -0.0477, staggered -0.0471
 ```
 
-Pairs that estimate the same quantity should agree closely: CS (never-treated) with SA, and BJS with Gardner. A large gap within a pair points to different samples or codings, not to heterogeneity.
+Pairs that estimate the same quantity should agree closely: CS (never-treated) with SA, and BJS with Gardner. Agreement shows robustness to weighting, not that parallel trends holds ([What Agreement Between Estimators Shows](#what-agreement-between-estimators-shows)). A large gap within a pair points to different samples or codings, not to heterogeneity.
 
 ### Interpreting Multi-Estimator Comparison
 
@@ -833,20 +837,42 @@ V <- cs_event_vcov(cs_es, cluster = if (use_cluster) cl)
 
 On `mpdta` clustered by state (`countyreal %/% 1000`: 29 states of 3 to 46 counties), these standard errors equalled `did` 2.5.1's analytical clustered standard errors (`bstrap = FALSE`) and came within about 10% of its clustered bootstrap standard errors (20,000 draws; bootstrap standard errors vary with the seed). Under `did` 2.3.0, cluster means came within about 20% of its bootstrap standard errors, while cluster sums gave as little as half of them. With older `did` and `bstrap = FALSE`, the cluster variable is ignored (with a warning), so the unit-level covariance is the right one; the MCP then reports `vcov_source = "influence_function_unit_level"`.
 
+### Clustering at the Assignment Level
+
+Run `did_profile_design` (or `assignment_levels()` in [Step 1](did-step-1-treatment-structure.md#assignment-level-and-clustering)) first. If it names a column such as `state`, pass it to every estimator, say so in the write-up, and report the number of treated clusters. Check each package's installed help before writing the argument (`Rscript skill/scripts/package-doc.R <pkg> <topic>`):
+
+| Estimator | Call |
+|---|---|
+| `did` | `att_gt(..., clustervars = "state")`. The installed help (2.3.0) describes a vector that includes `idname`, but 2.3.0 errors on a vector of length 2 (checked on `mpdta`), so pass the single column. With `did` 2.5.0 and later this clusters with or without the bootstrap; older versions cluster only with `bstrap = TRUE` |
+| `fixest` (SA) | `feols(..., cluster = ~state)` |
+| `didimputation` | `did_imputation(..., cluster_var = "state")` |
+| `did2s` | `did2s(..., cluster_var = "state")` |
+| `staggered` | no argument; its standard errors are design-based and cannot cluster. Report it as unclustered, and do not use it as a clustered check |
+
+In the MCP, `cluster_var` does this for `did_estimate` and `did_compare_estimators`; the unit-level default is applied otherwise.
+
 ### Few-Cluster Problem
 
-With few treated clusters, cluster-robust standard errors are too small. Rules of thumb:
+With few treated clusters, cluster-robust standard errors are too small. The count that matters is **treated** clusters (never-treated clusters do not help), overall and at each event time. The MCP counts them in `clusters.n_treated_clusters` and notes fewer than 10 (`few_threshold`). Rules of thumb:
 
 | Treated Clusters | Reliability | Action |
 |-----------------|-------------|--------|
 | >= 50 | Reliable | Cluster-robust standard errors |
 | 30 - 50 | Moderate | Generally fine; check with a wild cluster bootstrap if available |
 | 10 - 30 | Caution | Cluster-robust SEs may over-reject; use a wild cluster bootstrap or randomization inference |
-| < 10 | Unreliable | Aggregate to the assignment level, use randomization inference, or treat common shocks as a parallel-trends violation and bound them with HonestDiD |
+| < 10 | Unreliable | Say that the standard errors can be too small (Conley and Taber 2011; MacKinnon and Webb 2017). Use a wild cluster bootstrap or randomization inference, which this toolkit does not ship; aggregate to the assignment level; or treat common shocks as a parallel-trends violation and bound them with HonestDiD |
 
 ### Wild Cluster Bootstrap
 
 `fwildclusterboot` was archived from CRAN on 2024-05-29 and is not installed here, so this skill ships no tested wild-bootstrap recipe. If you need one, install a maintained source of the package, run its own examples first, and record the version. Randomization inference (permuting adoption dates across clusters) is an alternative when assignment is exchangeable.
+
+### Event-Time Composition
+
+Late event times rest on few cohorts, and with clustering on few clusters. In `mpdta` (cohorts 2004, 2006, 2007), `e = 0` has 191 treated counties from all three cohorts, `e = 1` has 60 from two, and `e = 2` and `e = 3` have 20 from the 2004 cohort alone; clustered by state, `e = 1` rests on 4 treated states and `e = 2, 3` on 1. The tool reports this as `event_composition` (cohorts, `n_treated_units`, `n_treated_clusters` per event time), counted in the sample the estimator used (`cs` the rows `did` kept, `staggered` the rows its balancing keeps, each saying how many units were left out; cohorts `did` did not estimate count as untreated), and warns when an event time has fewer than 10 treated clusters. Read a late-horizon coefficient as one cohort's effect, not an average over adopters, and do not compare early and late horizons as dynamics of one population. See also [Compositional Effects](#compositional-effects-in-cs-dynamic-aggregation).
+
+### What Agreement Between Estimators Shows
+
+The five estimators use the same data, the same treatment timing and the same parallel-trends assumption (with different comparison groups and weights). Agreement among them is therefore a robustness check on functional form and weighting, not independent confirmation of the identifying assumption: a violation of parallel trends moves all of them together. Say that when you report agreement, and keep Steps 4-5 as the check on the assumption itself.
 
 ### Two-Way Clustering
 

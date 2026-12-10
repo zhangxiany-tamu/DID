@@ -182,6 +182,20 @@ dispatch_extract_event_study <- function(id, params) {
                    length(es$betahat), length(es$tVec)), call. = FALSE)
     }
 
+    # Carry the estimate's cluster counts and event-time composition, so Steps
+    # 4 and 5 can say when a target rests on few treated clusters; the post
+    # event times its sample observes, so they can tell when an event window
+    # (max_e here or in did_estimate) leaves some out of the target; and its own
+    # overall ATT and SE, which Step 5 compares with the fixed-weight
+    # combination of the event-study coefficients.
+    envelope <- attr(obj, ESTIMATE_ENVELOPE_ATTR)
+    es$clusters <- envelope$metadata$clusters
+    es$event_composition <- envelope$metadata$event_composition
+    es$observed_post_event_times <- envelope$metadata$observed_post_event_times
+    if (!is.null(envelope$overall)) {
+      es$source_overall <- list(att = envelope$overall$att, se = envelope$overall$se)
+    }
+
     store_object(handle_id, es)
 
     # Surface the canonical form for downstream tools. sigma_is_diagonal_fallback
@@ -201,7 +215,8 @@ dispatch_extract_event_study <- function(id, params) {
       reference_period           = as.integer(es$reference_period %||% -1L),
       estimator                  = es$estimator %||% NA_character_,
       base_period                = es$base_period %||% NA_character_,
-      reference_period_dropped   = as.list(as.integer(es$reference_period_dropped %||% integer()))
+      reference_period_dropped   = as.list(as.integer(es$reference_period_dropped %||% integer())),
+      clusters                   = es$clusters
     )
 
     list(

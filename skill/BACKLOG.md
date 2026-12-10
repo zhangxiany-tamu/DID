@@ -56,8 +56,9 @@ Keep `did-analysis` trustworthy by defending the P0 workflows with repeatable MC
   ordinary analysis compares the local environment with recorded observations.
 
 - The real-data validation uses an aggregated Medicaid mortality panel; a full county-outcome/state-treatment multilevel workflow remains a separate documentation-level check.
-- `etwfe`, `gsynth`, `synthdid`, `YatchewTest`, `fect`, and `DIDHAD` are installed locally but remain outside the defended P0 audit path. `contdid` and `triplediff` are not in the main library; their examples were run from a scratch library on 2026-12-09.
-- DCDH-family package quick examples pass with `polars`, but the advanced-method workflows remain code-generation only rather than MCP tools.
+- Support levels per method are in the ledger, [`METHOD_MATRIX.md`](METHOD_MATRIX.md). `contdid` and `triplediff` are not in the main library; their examples were run from a scratch library on 2026-12-09. DCDH-family quick examples pass with `polars`.
+- HonestDiD's overall-ATT target holds the cohort weights fixed. The tool notes when the estimator's own standard error is much larger (on `mpdta` by state, 0.0171 against 0.0096) but does not widen the intervals.
+- Below 10 treated clusters the tools warn but offer no wild cluster bootstrap or randomization inference.
 - HonestDiD open-endpoint CI warnings still appear on some real examples and should remain visible in reports.
 
 ## Package Status and Updates (2026-12-09)

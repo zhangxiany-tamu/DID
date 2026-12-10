@@ -229,7 +229,7 @@ fallback audit share one benchmark table and one settings block
 scorers in `scripts/audit-results.mjs`: weights for every estimator except
 `staggered`, CS overall ATT `aggte(type = "simple")` with a universal base period,
 BJS and did2s static ATTs, TWFE severity bands that mirror `mcp/r/step2_twfe.R`
-(a test fails if they drift), and HonestDiD `post_average` with the breakdown
+(a test fails if they drift), and HonestDiD with `target = "post_average"` pinned explicitly (the MCP default is now `overall_att`, and the skill recipe audit supports only `post_average`) with the breakdown
 rule documented in the Step 5 guide. Every maintained estimator must return a
 finite ATT; Sun-Abraham on the bank panel (one never-treated unit) is the only
 allowed failure. A missing CS result cannot bypass benchmark checks.

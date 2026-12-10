@@ -11,7 +11,7 @@ import { z } from "zod";
 import { reserveHandleId } from "../engine/session.js";
 import { definedFields, panelColumns, requireOutcome, requirePanel, runRTool } from "./common.js";
 import { ADDITIVE, defineTool } from "./registry.js";
-import { PANEL_ID, columnName, covariateList } from "./schemas.js";
+import { PANEL_ID, RNG_SEED, columnName, covariateList } from "./schemas.js";
 
 const FORWARDED_OPTIONS = [
   "treated_var",
@@ -21,6 +21,7 @@ const FORWARDED_OPTIONS = [
   "weights_var",
   "boot",
   "nboot",
+  "seed",
 ] as const;
 
 export const didDrdidTool = defineTool({
@@ -52,6 +53,9 @@ export const didDrdidTool = defineTool({
     weights_var: columnName("Optional sampling-weights column.").optional(),
     boot: z.boolean().optional().describe("Bootstrap CI. Default false."),
     nboot: z.int().positive().optional().describe("Bootstrap iterations. Default 999."),
+    seed: RNG_SEED.describe(
+      "Optional RNG seed for the bootstrap (boot: true). Default 20260101, so reruns agree; the seed used is reported as metadata.seed_used.",
+    ),
   }),
   annotations: ADDITIVE,
   handler: async (input, ctx) => {

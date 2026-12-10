@@ -8,6 +8,7 @@
 # - [fixest / sunab VCOV extraction](#fixest--sunab-vcov-extraction)
 # - [Event-time name parsing](#event-time-name-parsing)
 # - [Seeds, unit IDs, covariates](#seeds-unit-ids-covariates)
+# - [Clusters and event-time composition](#clusters-and-event-time-composition)
 #
 # ============================================================================
 # did-mcp — Step 3 common helpers
@@ -390,4 +391,155 @@ always_treated_rows <- function(df, time_var, gname) {
   t <- df[[time_var]]
   never <- never_treated_rows(df, gname)
   !never & is.finite(g) & g <= min(t, na.rm = TRUE)
+}
+
+# ## Clusters and event-time composition
+# Counts the clusters behind an estimate, and the treated cohorts, units and
+# clusters behind each event time. Standard errors that cluster above the unit
+# rest on the number of treated clusters, not units: with few of them,
+# cluster-robust and bootstrap standard errors can be too small (Conley and
+# Taber 2011; MacKinnon and Webb 2017).
+
+FEW_TREATED_CLUSTERS <- 10L
+
+# The cluster variable an estimate uses: the request's, else the unit id.
+# NULL when the column is missing (the estimator reports that error itself).
+resolve_cluster_var <- function(df, schema, params) {
+  cluster_var <- params$cluster_var
+  if (is.null(cluster_var) || !nzchar(cluster_var)) cluster_var <- schema$id_var
+  if (cluster_var %in% names(df)) cluster_var else NULL
+}
+
+# One row per unit: its id, cluster and first treatment period (NA if never treated).
+unit_cluster_table <- function(df, schema, cluster_var) {
+  first <- !duplicated(df[[schema$id_var]])
+  never <- never_treated_rows(df, schema$treat_timing_var)
+  timing <- suppressWarnings(as.numeric(df[[schema$treat_timing_var]]))
+  data.frame(
+    id      = as.character(df[[schema$id_var]][first]),
+    cluster = as.character(df[[cluster_var]][first]),
+    g       = ifelse(never, NA_real_, timing)[first],
+    stringsAsFactors = FALSE
+  )
+}
+
+# ## The estimator's own sample
+# did and staggered are given the whole panel and leave part of it out (units
+# not observed in every period they use, cohorts they cannot estimate). Their
+# wrappers pass the rows they used to the metadata (event-time composition,
+# cluster counts, n_units), and this warning says how many units were left out.
+sample_units_warning <- function(label, n_used, n_total, why) {
+  if (n_used >= n_total) return(character())
+  sprintf("%s estimated on %d of the %d units: %s", label, n_used, n_total, why)
+}
+
+# TRUE for the rows of `df` whose (id, time) pair appears in `used`.
+rows_in_sample <- function(df, used, id_var, time_var) {
+  key <- function(d) paste(as.numeric(d[[id_var]]), as.numeric(d[[time_var]]), sep = "|")
+  key(df) %in% key(used)
+}
+
+cluster_summary <- function(df, schema, cluster_var) {
+  units <- unit_cluster_table(df, schema, cluster_var)
+  treated <- !is.na(units$g)
+  cohorts <- sort(unique(units$g[treated]))
+  n_clusters <- length(unique(units$cluster))
+  list(
+    var                        = cluster_var,
+    unit_level                 = n_clusters == nrow(units),
+    n_clusters                 = n_clusters,
+    n_treated_clusters         = length(unique(units$cluster[treated])),
+    n_never_treated_clusters   = length(unique(units$cluster[!treated])),
+    treated_clusters_by_cohort = lapply(cohorts, function(g) list(
+      cohort = g, n_clusters = length(unique(units$cluster[treated & units$g == g]))))
+  )
+}
+
+# The treated rows of an estimator's sample (with an outcome, when
+# `outcome_var` is given): unit id, cohort g, cluster and event time e = t - g.
+treated_event_rows <- function(df, schema, cluster_var, outcome_var = NULL) {
+  units <- unit_cluster_table(df, schema, cluster_var)
+  observed <- if (!is.null(outcome_var) && outcome_var %in% names(df)) {
+    !is.na(df[[outcome_var]])
+  } else {
+    rep(TRUE, nrow(df))
+  }
+  id <- as.character(df[[schema$id_var]])[observed]
+  g <- unname(setNames(units$g, units$id)[id])
+  e <- suppressWarnings(as.numeric(df[[schema$time_var]]))[observed] - g
+  treated <- !is.na(e)
+  data.frame(id = id[treated], g = g[treated], e = e[treated],
+             cluster = unname(setNames(units$cluster, units$id)[id[treated]]),
+             stringsAsFactors = FALSE)
+}
+
+# For each event time e, the treated units observed in period g + e, with their
+# cohorts and clusters. `rows` come from treated_event_rows.
+composition_at <- function(rows, event_times) {
+  lapply(sort(unique(as.numeric(event_times))), function(e) {
+    at <- rows$e == e
+    list(event_time = e, cohorts = as.list(sort(unique(rows$g[at]))),
+         n_treated_units = length(unique(rows$id[at])),
+         n_treated_clusters = length(unique(rows$cluster[at])))
+  })
+}
+
+# `df` is the estimator's own sample.
+event_composition <- function(df, schema, cluster_var, event_times, outcome_var = NULL) {
+  composition_at(treated_event_rows(df, schema, cluster_var, outcome_var), event_times)
+}
+
+# Non-reference event times of a standardized event study.
+estimated_event_times <- function(event_study) {
+  rows <- Filter(function(r) !isTRUE(r$is_reference), event_study %||% list())
+  vapply(rows, function(r) as.numeric(r$event_time), numeric(1))
+}
+
+cluster_notes <- function(clusters, composition, estimator) {
+  what <- if (isTRUE(clusters$unit_level)) "treated units"
+          else sprintf("treated clusters of %s", clusters$var)
+  notes <- character()
+  if (clusters$n_treated_clusters < FEW_TREATED_CLUSTERS) {
+    notes <- c(notes, sprintf(
+      "Only %d %s: with fewer than %d, cluster-robust and bootstrap standard errors can be too small (Conley and Taber 2011; MacKinnon and Webb 2017).",
+      clusters$n_treated_clusters, what, FEW_TREATED_CLUSTERS))
+  }
+  thin <- Filter(function(r) r$n_treated_clusters < FEW_TREATED_CLUSTERS, composition)
+  if (length(thin) > 0 && clusters$n_treated_clusters >= FEW_TREATED_CLUSTERS) {
+    counts <- vapply(thin, function(r) sprintf("e = %s: %d", format(r$event_time), r$n_treated_clusters),
+                     character(1))
+    notes <- c(notes, sprintf(
+      "Some event times rest on fewer than %d %s (%s), so their standard errors, and averages that include them, are less reliable.",
+      FEW_TREATED_CLUSTERS, what, paste(counts, collapse = "; ")))
+  }
+  if (identical(estimator, "staggered") && !isTRUE(clusters$unit_level)) {
+    notes <- c(notes, sprintf(
+      "staggered cannot cluster: its standard errors treat units as independent, so they ignore the grouping by %s.",
+      clusters$var))
+  }
+  notes
+}
+
+# Adds the cluster summary, the event-time composition and their notes to an
+# estimate's metadata. Returns the envelope unchanged when the cluster column
+# is missing.
+with_cluster_metadata <- function(std, df, schema, params, estimator) {
+  cluster_var <- resolve_cluster_var(df, schema, params)
+  if (is.null(cluster_var)) return(std)
+  md <- std$metadata
+  clusters <- cluster_summary(df, schema, cluster_var)
+  clusters$applied <- !identical(md$clustering_applied, FALSE) &&
+    !(identical(estimator, "staggered") && !clusters$unit_level)
+  clusters$few_threshold <- FEW_TREATED_CLUSTERS
+  rows <- treated_event_rows(df, schema, cluster_var, params$outcome_var)
+  composition <- composition_at(rows, estimated_event_times(std$event_study))
+  md$clusters <- clusters
+  md$event_composition <- composition
+  # Every e >= 0 the sample observes, whether or not an event window (max_e)
+  # kept it: Step 5 uses it to tell when a target leaves event times out.
+  md$observed_post_event_times <- as.list(sort(unique(rows$e[rows$e >= 0])))
+  md$reliability_notes <- c(as.list(md$reliability_notes),
+                            as.list(cluster_notes(clusters, composition, estimator)))
+  std$metadata <- md
+  std
 }
