@@ -135,3 +135,22 @@ jobs:
       - name: Step guide recipes
         working-directory: mcp/scripts
         run: Rscript --vanilla test-guide-recipes.R
+
+      # did_export_replay end to end: a did::mpdta analysis through the MCP tools,
+      # exported and rerun by `Rscript analysis.R`. The Node jobs skip this suite
+      # (their R has only jsonlite); here every package it needs is installed, and
+      # DID_MCP_REQUIRE_R_PACKAGES=1 makes a missing one fail instead of skip.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install locked Node dependencies
+        working-directory: mcp
+        run: npm ci
+
+      - name: Replay export rerun with R alone
+        working-directory: mcp
+        env:
+          DID_MCP_REQUIRE_R_PACKAGES: "1"
+        run: npx vitest run src/replay/replay.integration.test.ts
